@@ -887,3 +887,13 @@ export async function editCard(chatId, messageId, html, keyboard) {
     try { await call('editMessageText', { ...body, text: stripTags(html) }); return true; } catch { return false; }
   }
 }
+
+/** 1.28.1: send a message and pin it (silently). Returns the message id, or null if Telegram refused. */
+export async function sayPinned(chatId, html) {
+  let m = null;
+  try { m = await call('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true }); }
+  catch { try { m = await call('sendMessage', { chat_id: chatId, text: stripTags(html), disable_web_page_preview: true }); } catch { return null; } }
+  const id = m?.message_id;
+  if (id) { try { await call('pinChatMessage', { chat_id: chatId, message_id: id, disable_notification: true }); } catch { /* pin refused: the message is still there */ } }
+  return id || null;
+}

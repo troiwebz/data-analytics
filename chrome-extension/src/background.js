@@ -535,6 +535,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => alive(async () => {
     }
     if (alarm.name === UPDATE_ALARM) await quietRadarOnce().catch((e) => log(`radar quiet switch: ${e.message}`, 'error'));
     if (alarm.name === UPDATE_ALARM) await quiet128Once().catch((e) => log(`1.28 quiet switch: ${e.message}`, 'error'));
+    if (alarm.name === UPDATE_ALARM) await guideOnce().catch((e) => log(`guide pin: ${e.message}`, 'error'));
     if (alarm.name === UPDATE_ALARM) await checkForUpdate();
     // The hourly alarm stays as a backstop: polling can be switched off, or a
     // cycle can fail, and the list should still be reconciled eventually.
@@ -2998,7 +2999,7 @@ async function radarCommand(body, cfg) {
     return true;
   }
   if ((x = text.match(/^\/?block\s+([a-z0-9-]+)\s*[.!]?$/i))) { const r = await runBlock(x[1].toLowerCase(), { force: true }); if (!r.sent) await telegram.say(cfg.telegramChatId, r.error ? `📋 ${r.error}` : r.skipped === 'wall' ? '📋 BHW showed a wall recently; reading is paused for a while.' : r.skipped === 'busy' ? '📋 A block is already running.' : '📋 Nothing new in that block right now.'); return true; }
-  if (/^\/?new\s*today\s*[.!]?$/i.test(text)) { await sendNewToday(cfg); return true; }
+  if (/^\/?new(\s*today)?\s*[.!]?$/i.test(text)) { await sendNewToday(cfg); return true; }
   if ((x = text.match(/^\/?new\s*threads?\s*(on|off|now)?\s*[.!]?$/i))) {
     const verb = (x[1] || 'now').toLowerCase();
     if (verb === 'on' || verb === 'off') { await setRadarCfg({ newWatch: verb === 'on', newQuiet: verb !== 'on' }); await telegram.say(cfg.telegramChatId, verb === 'on' ? '🆕 New-thread watch is ON: every 10 minutes, every thread started or answered on BHW with under 10 replies, never twice.' : '🆕 New-thread watch is OFF. Send "new threads on" to start it again.'); return true; }
@@ -3825,6 +3826,46 @@ async function takeAnswerReply(ev, cfg) {
   return true;
 }
 
+/** 1.28.1: the short guide - sent and pinned once after the update, and again on "guide". */
+export const GUIDE = [
+  '📌 <b>HAF Watcher - code words</b>',
+  '',
+  '<b>Daily</b>',
+  '<b>new today</b> (or <b>new</b>) - threads started today, most replies first, then views. 🔥 = casino',
+  '<b>casino</b> / <b>peptides</b> / any word - live BHW search, last 14 days, latest first, sales out',
+  '<b>next casino</b> - the next batch, no repeats',
+  '',
+  '<b>HAF and Want to Buy</b> (these run on their own)',
+  '<b>haf</b> / <b>haf 24</b> - HAF threads with no DM and no reply yet',
+  '<b>next</b> / <b>next 5</b> - the next unanswered thread(s)',
+  '<b>pending</b> - everything not dealt with yet',
+  '<b>auto on</b> / <b>auto off</b> - automatic PMs · <b>auto</b> - what auto mode did',
+  '<b>pm cap 30</b> - daily PM limit',
+  '',
+  '<b>Checks</b>',
+  '<b>status</b> - everything at once · <b>sent</b> · <b>skipped</b> · <b>today</b>',
+  '<b>credits</b> - Claude spend today and the daily limit · <b>test claude</b> - key check',
+  '',
+  '<b>Switches</b> (off unless you want them)',
+  '<b>new threads on</b> / <b>off</b> - the old every-10-minutes messages',
+  '<b>online</b> - how many are on BHW · <b>others on</b> / <b>off</b> - other forums as cards',
+  '',
+  '<b>guide</b> - send and pin this list again · <b>help</b> - every keyword'
+].join('\n');
+
+async function pinGuide(cfg) {
+  if (!cfg.telegramChatId || !(await telegram.hasToken())) return false;
+  const id = await telegram.sayPinned(cfg.telegramChatId, GUIDE);
+  if (id) await chrome.storage.local.set({ guidePinnedAt: Date.now(), guideMsgId: id });
+  return !!id;
+}
+async function guideOnce() {
+  const { guidePinned1281 } = await chrome.storage.local.get('guidePinned1281');
+  if (guidePinned1281) return;
+  const cfg = await getConfig();
+  if (await pinGuide(cfg)) await chrome.storage.local.set({ guidePinned1281: Date.now() });
+}
+
 const HELP = [
   '🧭 <b>Every keyword this bot understands</b>',
   '',
@@ -3855,7 +3896,8 @@ const HELP = [
   '<b>online</b> - how many are on BHW right now and today so far · <b>online now</b> - read it this minute · <b>online quiet</b> / <b>online every</b> - the half-hour message off / on · <b>online on</b> / <b>online off</b>',
   '',
   '<b>Search</b>',
-  '<b>casino</b> (any word) - every thread in the 7-day index that mentions it',
+  '<b>new today</b> (or just <b>new</b>) - every discussion thread started today, most replies first, then views',
+  '<b>casino</b> (any word) - live BHW search, last 14 days, latest first, sales left out (up to 5 pages) · <b>next casino</b> - the next batch',
   '<b>casino new</b> · <b>casino bump</b> · <b>casino done</b> - only fresh, only bumped, only answered',
   '',
   '<b>What is watched</b>',
@@ -3878,6 +3920,7 @@ const HELP = [
 async function takeHuntCommand(ev, cfg) {
   const body = String(ev.body || '').trim();
   let m;
+  if (/^\/?(guide|pin guide|code ?words)\s*[.!]?$/i.test(body)) { if (!(await pinGuide(cfg))) await telegram.say(cfg.telegramChatId, GUIDE, { html: true }); return true; }
   if ((m = body.match(/^\/?next\b\s*(\d+|reset)?\s*$/i))) { await sendNext(cfg, m[1]); return true; }
   if ((m = body.match(/^\/?haf\b\s*(\d+)?\s*$/i))) {
     await sendPending(cfg, m[1] ? Number(m[1]) : (Number(cfg.threadMaxAgeHours) || 48), { only: 'haf' });

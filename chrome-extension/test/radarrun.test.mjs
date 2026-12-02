@@ -299,6 +299,10 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
   bags.local.radarCfg = { ...bags.local.radarCfg, newQuiet: true };
   tg = []; const out0 = await say('new today');
   ok('1.28 "new today" answers from the saved list, ranked', /New today/.test(out0), out0);
+  const out1 = await say('new');
+  ok('1.28.1 plain "new" is the same as "new today", not a search', /New today/.test(out1) && !/Searching BHW/.test(out1), out1);
+  tg = []; await say('guide');
+  ok('1.28.1 "guide" sends the code words and pins them', tg.some((m) => m.method === 'sendMessage' && /code words/.test(m.text || '')) && tg.some((m) => m.method === 'pinChatMessage'), tg.map((m) => m.method));
   tg = []; r = await bg.runRadar({ fast: true });
   const hourly = tg.filter((m) => m.method === 'sendMessage' && m.reply_markup).map((m) => m.text).join('\n');
   ok('the hourly batch never repeats what the new-thread watch already sent', !/account got limited|Casino traffic from push|casino offers for Bing/.test(hourly));
