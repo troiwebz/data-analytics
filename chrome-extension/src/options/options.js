@@ -368,7 +368,7 @@ $('testAi').addEventListener('click', async () => {
       `<span class="hint">${esc(r.model)} · this call cost $${Number(r.cost).toFixed(5)}</span>` +
       '<div class="hint" style="margin:8px 0 4px">Sample thread: <i>"Need local citation building for a Dubai clinic, also ranking in the UK"</i></div>' +
       '<ul style="margin:4px 0 0 18px;padding:0;line-height:1.6">' +
-        r.bullets.map((b) => `<li>${esc(b)}</li>`).join('') + '</ul>' +
+        (Array.isArray(r.bullets) ? r.bullets : Array.isArray(r.bullets?.tips) ? r.bullets.tips : []).map((b) => `<li>${esc(b)}</li>`).join('') + '</ul>' +   // 1.29.1: bullets can be { tips, pm, why }
       '<div class="hint" style="margin-top:8px">These are the lines Claude puts in the middle of your reply and PM. ' +
       'If they name Dubai, the UK, NAP or GMB, they were written for this thread, not picked from a template.</div></div>';
   } else {

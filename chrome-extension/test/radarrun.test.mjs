@@ -280,6 +280,13 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
   out = await say('status');
   ok('"status" shows BHW pages this hour and the request budget', /BHW pages this hour: \d+ \(your requests: \d+ of 12\)/.test(out), out.slice(0, 200));
   bags.local.askReads = [];
+  bags.local.radarBackoffUntil = Date.now() + 2 * 3600000; tg = []; opened.length = 0;
+  out = await say('casino');
+  ok('1.29.1 paused: says how many minutes left and how to resume, reads nothing', /reading again in \d+ min/.test(out) && /send "resume"/i.test(out) && !opened.length, out);
+  out = await say('resume');
+  ok('1.29.1 "resume" lifts the pause, HAF slow for an hour', /Resumed/.test(out) && !bags.local.radarBackoffUntil && bags.local.hafSlowUntil > Date.now() + 50 * 60000, out);
+  out = await say('limit 2');
+  ok('1.29.1 "limit 2" sets Claude\'s daily limit to $2', /daily limit is now \$2\.00/.test(out), out);
 }
 
 // --- 1.16: the 15-minute new-thread watch --------------------------------------------------------

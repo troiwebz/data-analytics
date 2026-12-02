@@ -2928,7 +2928,7 @@ async function nicheRun(keyword, cfg, { compare = false } = {}) {
   const kw = String(keyword || '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 60);
   if (!kw) return;
   const until = await radarPaused();
-  if (until) { await telegram.say(chat, `🔎 BHW asked us to slow down; reading again from ${new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. HAF keeps working.`); return; }
+  if (until) { await telegram.say(chat, `🔎 BHW asked us to slow down; reading again in ${Math.max(1, Math.ceil((until - Date.now()) / 60000))} min. HAF keeps working. Cleared BHW's check yourself in the server's Chrome? Send "resume".`); return; }
   const budget = await askPagesLeft();
   if (budget.left < 2) { await telegram.say(chat, `🔎 Your requests used ${niche.ASK_PAGES_PER_HOUR} BHW pages this hour (the safe limit). Send it again in ${budget.waitMin} min. HAF keeps working.`); return; }
   const maxPages = Math.min(compare ? niche.COMPARE_PAGES : niche.PAGES_PER_ASK, budget.left);
@@ -3920,12 +3920,13 @@ export const GUIDE = [
   '',
   '<b>Checks</b>',
   '<b>status</b> - everything at once · <b>sent</b> · <b>skipped</b> · <b>today</b>',
-  '<b>credits</b> - Claude spend today and the daily limit · <b>test claude</b> - key check',
+  '<b>credits</b> - Claude spend today and the daily limit · <b>limit 2</b> - set it to $2 a day · <b>test claude</b> - key check',
   '',
   '<b>Switches</b> (off unless you want them)',
   '<b>new threads on</b> / <b>off</b> - the old every-10-minutes messages',
   '<b>online</b> - how many are on BHW · <b>others on</b> / <b>off</b> - other forums as cards',
   '',
+  '<b>resume</b> - after YOU cleared BHW\'s check in the server\'s Chrome: start reading again (slowly)',
   '<b>guide</b> - send and pin this list again · <b>help</b> - every keyword'
 ].join('\n');
 
@@ -3936,10 +3937,10 @@ async function pinGuide(cfg) {
   return !!id;
 }
 async function guideOnce() {
-  const { guidePinned129 } = await chrome.storage.local.get('guidePinned129');
-  if (guidePinned129) return;
+  const { guidePinned1291 } = await chrome.storage.local.get('guidePinned1291');
+  if (guidePinned1291) return;
   const cfg = await getConfig();
-  if (await pinGuide(cfg)) await chrome.storage.local.set({ guidePinned129: Date.now() });
+  if (await pinGuide(cfg)) await chrome.storage.local.set({ guidePinned1291: Date.now() });
 }
 
 const HELP = [
@@ -3996,6 +3997,20 @@ const HELP = [
 async function takeHuntCommand(ev, cfg) {
   const body = String(ev.body || '').trim();
   let m;
+  // 1.29.1: "limit 2" - Claude's daily spend limit in dollars, from the phone.
+  { const lm = body.match(/^\/?(?:claude\s+)?(?:limit|budget)\s+\$?(\d{1,3}(?:\.\d{1,2})?)\s*[.!]?$/i);
+    if (lm) { const v = Number(lm[1]); await setBudget(v); await telegram.say(cfg.telegramChatId, v > 0 ? `💵 Claude's daily limit is now $${v.toFixed(2)}. At the limit Claude stops for the day and the built-in templates take over.` : '💵 Claude\'s daily limit is off (no cap).'); return true; } }
+  // 1.29.1: you cleared BHW's check yourself in the server's Chrome - start reading again now, slowly.
+  if (/^\/?(resume|unpause|captcha (cleared|done|ok)|cleared)\s*[.!]?$/i.test(body)) {
+    const was = await radarPaused();
+    await chrome.storage.local.remove([WALL_KEY, RADAR_WALL_KEY]);
+    await chrome.storage.local.set({ hafSlowUntil: Date.now() + 3600000 });
+    await log(`resume: you said the BHW check is cleared${was ? '' : ' (nothing was paused)'} - reading again, HAF at the slow pace for 1 hour`);
+    await telegram.say(cfg.telegramChatId, was
+      ? '▶️ Resumed. HAF reads at the slow pace for 1 hour, then normal. Searches work again. If BHW shows its check again, everything pauses again, for longer.'
+      : '▶️ Nothing was paused - everything is already reading.');
+    return true;
+  }
   if (/^\/?(guide|pin guide|code ?words)\s*[.!]?$/i.test(body)) { if (!(await pinGuide(cfg))) await telegram.say(cfg.telegramChatId, GUIDE, { html: true }); return true; }
   if ((m = body.match(/^\/?next\b\s*(\d+|reset)?\s*$/i))) { await sendNext(cfg, m[1]); return true; }
   if ((m = body.match(/^\/?haf\b\s*(\d+)?\s*$/i))) {
