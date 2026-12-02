@@ -286,10 +286,19 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
   globalThis.__newRows = [...globalThis.__newRows, NR(7005, 'Fresh: casino offers for Bing ads?', { forum: 'Black Hat SEO', node: 2 })];
   tg = []; r = await bg.radarNewTick({ force: true });
   ok('a thread that appears later comes through, alone', r.sent === 1 && /casino offers for Bing/.test(tg[0].text) && !/account got limited/.test(tg[0].text));
+  // 1.28: on its own the tick only collects quietly - no message - every 15 minutes.
+  tg = []; r = await bg.radarNewTick();
+  ok('1.28 quiet: the tick on its own reads but sends nothing', r.ok === true && !tg.some((m) => m.method === 'sendMessage') && Object.keys(bags.local.newDay || {}).length > 0, r);
   r = await bg.radarNewTick();
-  ok('not due again inside 10 minutes', r.skipped === 'not due');
+  ok('1.28 quiet: not due again inside 15 minutes', r.skipped === 'not due', r);
+  bags.local.radarCfg = { ...bags.local.radarCfg, newQuiet: false };
+  r = await bg.radarNewTick();
+  ok('"new threads on" style: not due again inside 10 minutes', r.skipped === 'not due');
   bags.local.radar.newAt = Date.now() - 11 * 60000; r = await bg.radarNewTick();
   ok('due again after 10 minutes', r.ok === true);
+  bags.local.radarCfg = { ...bags.local.radarCfg, newQuiet: true };
+  tg = []; const out0 = await say('new today');
+  ok('1.28 "new today" answers from the saved list, ranked', /New today/.test(out0), out0);
   tg = []; r = await bg.runRadar({ fast: true });
   const hourly = tg.filter((m) => m.method === 'sendMessage' && m.reply_markup).map((m) => m.text).join('\n');
   ok('the hourly batch never repeats what the new-thread watch already sent', !/account got limited|Casino traffic from push|casino offers for Bing/.test(hourly));
@@ -298,8 +307,8 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
   ok('titles are tap-to-open links; no raw URL in the message', r.sent === 1 && /<a href="https:\/\/www\.blackhatworld\.com\/seo\/n\.7006\/">VCC for Google Ads/.test(tg[0].text) && !/^https:\/\//m.test(tg[0].text), tg[0]?.text);
   let out = await say('new threads off');
   ok('"new threads off" switches the watch off', bags.local.radarCfg.newWatch === false && /is OFF/.test(out));
-  r = await bg.radarNewTick();
-  ok('and the tick then does nothing', r.skipped === 'off');
+  tg = []; r = await bg.radarNewTick();
+  ok('1.28: and the tick then only collects quietly, no message', !tg.some((m) => m.method === 'sendMessage'), r);
   out = await say('new threads on');
   ok('"new threads on" switches it back', bags.local.radarCfg.newWatch === true);
   out = await say('new threads');
@@ -662,7 +671,7 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
   ok('with the defaults, families, blocks and alerts send nothing and open nothing', opened.length === 0 && tg.length === 0, opened);
 
   // the everything watch
-  delete bags.local.radar; bags.local.radarCfg = { on: true }; tg = []; opened.length = 0; globalThis.__threadOpens = []; bg.__forgetNewReadForTest();
+  delete bags.local.radar; bags.local.radarCfg = { on: true, newQuiet: false }; tg = []; opened.length = 0; globalThis.__threadOpens = []; bg.__forgetNewReadForTest();   // the old every-10-minutes messages ("new threads on")
   const NA = (id, title, o = {}) => ({ threadId: String(id), url: `https://www.blackhatworld.com/seo/a.${id}/`, title, author: 's', lastPoster: 's', forum: o.forum || 'Black Hat SEO', forumNode: String(o.node ?? 28), startedAt: hAgo(o.start ?? 0.5), lastActivityAt: hAgo(o.last ?? 0.2), replyCount: o.rep ?? 0, views: 5, sticky: !!o.sticky, locked: false, mine: !!o.mine, lastMine: false });
   const topics = ['WordPress speed plugin?', 'Shopify vs WooCommerce for a small store', 'YouTube shorts not getting views', 'Best email warmup tool', 'Fiverr gig ranking tips', 'Instagram reach dropped', 'ChatGPT for content, worth it?', 'Local SEO citations list', 'Amazon FBA in 2026', 'Pinterest traffic for blogs', 'Reddit marketing without bans', 'Upwork proposals that work', 'TikTok shop experiences'];
   globalThis.__newRows = [...topics.map((t, i) => NA(7200 + i, t, { start: 0.2 + i * 0.1, rep: i % 4 })), NA(7300, 'Hello everyone, new here', { start: 0.1 }), NA(7301, 'Need an SEO freelancer', { forum: 'Hire a Freelancer', node: 76 }), NA(7302, 'Crowded thread with many answers', { rep: 12 }), NA(7303, 'Old thread bumped again, few replies', { start: 300, last: 0.05, rep: 3 })];

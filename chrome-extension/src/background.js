@@ -40,7 +40,7 @@ import { ownership, takeOver, describe as describeOwner, loginProblem } from './
 import { STUDIO_SECTIONS, nicheRegex, pickThreads, STUDIO_SYSTEM, studioPrompt, parseStudio, addPlan } from './studio.js';
 import { RADAR_SECTIONS, NEVER as RADAR_NEVER, DEFAULT_RADAR_CFG, DEFAULT_WORDS as RADAR_WORDS, compileWords, extractRadarListing, foldSweep, pickBatch, markShown, markReplied, markHidden,
   countToday, setCount, emptyState as radarEmpty, NEW_MAX_PER_MESSAGE, BRIEF_SYSTEM, briefPrompt, parseBriefs, formatCard, radarKeyboard, settledCard,
-  familyFor, FAMILY_SYSTEM, familyPrompt, parseFamily, searchUrl, extractRadarSearch, filterSearch, CLUSTER_SYSTEM, clusterPrompt, parseClusters, formatClusterCard, markSent, RADAR_HELP, formatBatchMessage, batchKeyboard, formatClusterMessage, NEW_THREADS_URLS, NEW_EVERY_MS, pickNewThreads, formatNewThreads, formatSearchList, SELLER_TITLE, HOT_TITLE, WELCOME_TITLE, PARTICIPATED_URL, PARTICIPATED_EVERY_MS,
+  familyFor, FAMILY_SYSTEM, familyPrompt, parseFamily, searchUrl, extractRadarSearch, filterSearch, CLUSTER_SYSTEM, clusterPrompt, parseClusters, formatClusterCard, markSent, RADAR_HELP, formatBatchMessage, batchKeyboard, formatClusterMessage, NEW_THREADS_URLS, NEW_EVERY_MS, pickNewThreads, formatNewThreads, formatSearchList, SELLER_TITLE, HOT_TITLE, WELCOME_TITLE, mergeDay, pickToday, formatToday, PARTICIPATED_URL, PARTICIPATED_EVERY_MS,
   DEFAULT_BLOCKS, extractForumList, resolveBoards, boardUrl, boardAllowed, pickBlock, formatBlock, blockOrder, formatAnswered,
   FAMILIES, FAMILY_EVERY_MIN, FAMILY_MIN, GATE_ABOVE, mergeFamilies, familyRegex, pickNextFamily, nextTerms, familyCandidates, GATE_SYSTEM, gatePrompt, parseGate, chooseFamilyItems, formatFamily } from './radar.js';
 import { ASK_SYSTEM, ASK_DENY, ASK_HELP, askPrompt, parseAsk, ruleAsk, pickAsk, titleHasTerm, RANK_SYSTEM, rankPrompt, parseRank, formatAsk, applyWatch, matchWatches, formatWatch, formatWatchList } from './ask.js';
@@ -534,6 +534,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => alive(async () => {
       if (links.fixed) await log(`thread links: ${links.fixed} pointed at the first UNREAD post (a later page), now page 1; ${links.reread} unsent HAF thread(s) will be read again and re-screened - they may have been judged on a seller's reply`);
     }
     if (alarm.name === UPDATE_ALARM) await quietRadarOnce().catch((e) => log(`radar quiet switch: ${e.message}`, 'error'));
+    if (alarm.name === UPDATE_ALARM) await quiet128Once().catch((e) => log(`1.28 quiet switch: ${e.message}`, 'error'));
     if (alarm.name === UPDATE_ALARM) await checkForUpdate();
     // The hourly alarm stays as a backstop: polling can be switched off, or a
     // cycle can fail, and the list should still be reconciled eventually.
@@ -2060,11 +2061,66 @@ async function quietRadarOnce() {
 }
 export const __quietRadarOnceForTest = quietRadarOnce;
 
+/** 1.28, once: no notifications except HAF / Want to Buy. Feed goes quiet (collector only), traffic counter, families, alerts, blocks, hunter off. */
+async function quiet128Once() {
+  const { quiet128 } = await chrome.storage.local.get('quiet128');
+  if (quiet128) return;
+  const { [RADAR_CFG]: c = {}, [PULSE_CFG]: pc = {} } = await chrome.storage.local.get([RADAR_CFG, PULSE_CFG]);
+  const blocks = Array.isArray(c.blocks) ? c.blocks.map((b) => ({ ...b, on: false })) : c.blocks;
+  await chrome.storage.local.set({ [RADAR_CFG]: { ...c, newQuiet: true, familiesOn: false, alertsOn: false, ...(blocks ? { blocks } : {}) }, [PULSE_CFG]: { ...pc, on: false }, quiet128: Date.now() });
+  await setConfig({ huntAuto: false });
+  await log('1.28: only HAF and Want to Buy send cards now. "new today", "casino", "haf" and the rest run when you send them.');
+}
+
+const NEW_DAY_KEY = 'newDay';
+const COLLECT_EVERY_MIN = 15;
+/** 1.28: the quiet collector. One page, every 15 minutes, saved; no message. Waits for HAF and for any wall pause. */
+async function collectNew({ force = false, pages = 1 } = {}) {
+  const { newDayAt = 0 } = await chrome.storage.local.get('newDayAt');
+  if (!force && Date.now() - newDayAt < COLLECT_EVERY_MIN * 60000) return { skipped: 'not due' };
+  if (await radarPaused()) return { skipped: 'wall' };
+  await chrome.storage.local.set({ newDayAt: Date.now() });
+  let rows = [];
+  try {
+    for (let p = 1; p <= pages; p++) {
+      if (p > 1) await new Promise((r) => setTimeout(r, 15000 + Math.random() * 15000));
+      const url = p === 1 ? NEW_THREADS_URLS[0] : `${NEW_THREADS_URLS[0]}page-${p}`;
+      const page = await readInTab(url, extractRadarListing);
+      if (page.me) await chrome.storage.local.set({ bhwMe: page.me });
+      rows = rows.concat(page.rows || []);
+      if (!page.rows || !page.rows.length) break;
+    }
+  } catch (e) {
+    if (/blocked/i.test(e.message)) await radarWall(e.message);
+    return { error: e.message, read: rows.length };
+  }
+  if (rows.length) newRead = { at: Date.now(), rows };
+  const { [NEW_DAY_KEY]: store = {} } = await chrome.storage.local.get(NEW_DAY_KEY);
+  await chrome.storage.local.set({ [NEW_DAY_KEY]: mergeDay(store, rows) });
+  return { ok: true, read: rows.length };
+}
+export const __collectNewForTest = collectNew;
+
+/** 1.28: "new today" - 1 fresh page, then everything saved today, ranked. */
+async function sendNewToday(cfg) {
+  await telegram.say(cfg.telegramChatId, '🆕 Reading BHW\'s newest threads, then today\'s saved list…');
+  const r = await collectNew({ force: true, pages: 1 });
+  const rc = await getRadarCfg();
+  const { [NEW_DAY_KEY]: store = {} } = await chrome.storage.local.get(NEW_DAY_KEY);
+  const tz = zoneOf(cfg);
+  const items = pickToday(Object.values(store), { today: pulse.partsOf(Date.now(), tz).date, dateOf: (iso) => pulse.partsOf(new Date(iso).getTime(), tz).date, muted: rc.muted });
+  const note = r.error ? `\n\n(BHW did not load just now: ${r.error}. This is the saved list.)` : r.skipped === 'wall' ? '\n\n(Reading is paused after a BHW wall. This is the saved list.)' : '';
+  await telegram.say(cfg.telegramChatId, formatToday(items) + note, { html: true });
+  return { sent: items.length };
+}
+
 let newRead = { at: 0, rows: [] };
 export const __forgetNewReadForTest = () => { newRead = { at: 0, rows: [] }; };   // tests only
 export async function radarNewTick({ force = false } = {}) {
   if (await hafBusy()) return { skipped: 'haf' };
   const rc = await getRadarCfg();
+  // 1.28: quiet by default - read one What's-new page every 15 minutes and keep it for "new today". Nothing is sent.
+  if (!force && rc.newQuiet !== false) return await collectNew();
   if (rc.newWatch === false && !force) return { skipped: 'off' };
   let st = await getRadar();
   const every = Math.max(5, Number(rc.newEvery) || 10) * 60000;
@@ -2942,9 +2998,10 @@ async function radarCommand(body, cfg) {
     return true;
   }
   if ((x = text.match(/^\/?block\s+([a-z0-9-]+)\s*[.!]?$/i))) { const r = await runBlock(x[1].toLowerCase(), { force: true }); if (!r.sent) await telegram.say(cfg.telegramChatId, r.error ? `📋 ${r.error}` : r.skipped === 'wall' ? '📋 BHW showed a wall recently; reading is paused for a while.' : r.skipped === 'busy' ? '📋 A block is already running.' : '📋 Nothing new in that block right now.'); return true; }
+  if (/^\/?new\s*today\s*[.!]?$/i.test(text)) { await sendNewToday(cfg); return true; }
   if ((x = text.match(/^\/?new\s*threads?\s*(on|off|now)?\s*[.!]?$/i))) {
     const verb = (x[1] || 'now').toLowerCase();
-    if (verb === 'on' || verb === 'off') { await setRadarCfg({ newWatch: verb === 'on' }); await telegram.say(cfg.telegramChatId, verb === 'on' ? '🆕 New-thread watch is ON: every 10 minutes, every thread started or answered on BHW with under 10 replies, never twice.' : '🆕 New-thread watch is OFF. Send "new threads on" to start it again.'); return true; }
+    if (verb === 'on' || verb === 'off') { await setRadarCfg({ newWatch: verb === 'on', newQuiet: verb !== 'on' }); await telegram.say(cfg.telegramChatId, verb === 'on' ? '🆕 New-thread watch is ON: every 10 minutes, every thread started or answered on BHW with under 10 replies, never twice.' : '🆕 New-thread watch is OFF. Send "new threads on" to start it again.'); return true; }
     const r = await radarNewTick({ force: true });
     if (!r.sent) await telegram.say(cfg.telegramChatId, r.error ? `🆕 Could not read the new-threads page: ${r.error}` : r.skipped === 'wall' ? '🆕 BHW showed a wall recently; reading is paused for a while.' : '🆕 Nothing new since the last check.');
     return true;

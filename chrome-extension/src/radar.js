@@ -562,7 +562,7 @@ export const RADAR_HELP = [
   '<b>families</b> - the niches Radar runs (one every 20 minutes) · <b>run casino</b> - run one now · <b>more casino</b> - the next layer · <b>pin casino</b> - at least hourly',
   '<b>add casino &lt;word&gt;</b> / <b>drop casino &lt;word&gt;</b> - edit a family\'s words',
   '<b>block ads</b> / <b>block seo</b> - run a board block right now (off by default since the families took over)',
-  '<b>new threads</b> - check BHW\'s new-threads page right now (it runs every 10 minutes on its own) · <b>new threads off</b> / <b>on</b>',
+  '<b>new today</b> - every discussion thread started today, most replies first (saved quietly every 15 minutes, no messages) · <b>new threads on</b> / <b>off</b> - the old every-10-minutes messages',
   '<b>radar</b> - status · <b>radar on</b> / <b>radar off</b> · <b>radar now</b> - run the hourly check now',
   '<b>radar count 4</b> - correct today\'s number of public replies',
   '<b>radar help</b> - this list',
@@ -964,3 +964,52 @@ export const PARTICIPATED_URL = 'https://www.blackhatworld.com/find-threads/cont
 export const PARTICIPATED_EVERY_MS = 30 * 60000;   // 1.26.2: every 30 min (was 15) - fewer page loads
 /** Posted in, by your own tap OR by BHW's list. Never suggested again; an answer from someone else still comes back as "They answered you". */
 export const iPosted = (state, id) => !!(state?.replied?.[id] || state?.participated?.[id]);
+
+// ------------------------------------------------- 1.28: "new today" (quiet collector + on request)
+
+/** Merge one What's-new read into the saved day list. Newest counts win; anything not seen for 48 h drops out. */
+export function mergeDay(store, rows, now = Date.now()) {
+  const out = {};
+  for (const [id, v] of Object.entries(store || {})) if (v && now - (v.seenAt || 0) < 48 * 3600000) out[id] = v;
+  for (const r of rows || []) {
+    if (!r || !r.threadId || !r.title) continue;
+    const id = String(r.threadId);
+    const cur = out[id] || {};
+    out[id] = { threadId: id, url: r.url || cur.url, title: r.title, forum: r.forum || cur.forum || '', forumNode: r.forumNode || cur.forumNode || '',
+      startedAt: r.startedAt || cur.startedAt || null, lastActivityAt: r.lastActivityAt || cur.lastActivityAt || null, sticky: !!r.sticky,
+      replyCount: Math.max(Number(r.replyCount) || 0, Number(cur.replyCount) || 0), views: Math.max(Number(r.views) || 0, Number(cur.views) || 0), seenAt: now };
+  }
+  return out;
+}
+
+/**
+ * Threads STARTED today (dateOf gives the day in your own zone). Out: HAF / Want to Buy / marketplace boards, sellers,
+ * introductions, muted words. Ranked by replies, then views, then newest.
+ */
+export function pickToday(rows, { today, dateOf, muted = [] } = {}) {
+  const out = [];
+  for (const r of rows || []) {
+    if (!r || !r.threadId || !r.title || r.sticky || !r.startedAt) continue;
+    if (dateOf(r.startedAt) !== today) continue;
+    if (NEVER.test(`/forums/${r.forumNode}/`) || FEED_DENY.test(r.forum || '')) continue;
+    if (WELCOME_TITLE.test(r.title) || WELCOME_FORUM.test(r.forum || '') || SELLER_TITLE.test(r.title) || isMuted(r.title, muted)) continue;
+    out.push({ threadId: String(r.threadId), url: r.url, title: r.title, section: r.forum || '', startedAt: r.startedAt, lastActivityAt: r.lastActivityAt,
+      replyCount: Number(r.replyCount) || 0, views: Number(r.views) || 0, hot: HOT_TITLE.test(r.title) });
+  }
+  return out.sort((a, b) => b.replyCount - a.replyCount || b.views - a.views || ms(b.startedAt) - ms(a.startedAt));
+}
+
+export const TODAY_MAX = 25;
+export function formatToday(items, { now = Date.now() } = {}) {
+  if (!items.length) return '🆕 <b>New today</b>\n\nNo new discussion threads saved for today yet. The list fills every 15 minutes on its own; try again a bit later.';
+  const show = items.slice(0, TODAY_MAX);
+  const hot = items.filter((q) => q.hot).length;
+  const lines = [`🆕 <b>New today</b> · ${items.length} thread(s) started today${hot ? ` · 🔥 ${hot} hot` : ''} · most replies first`, ''];
+  show.forEach((q, i) => {
+    lines.push(`<b>${i + 1}. ${q.hot ? '🔥 ' : ''}<a href="${h(q.url)}">${h(q.title)}</a></b>`,
+      `${h(q.section)} · started ${last(q.startedAt, now)} · ${q.replyCount} repl${q.replyCount === 1 ? 'y' : 'ies'}${q.views ? ` · ${q.views} views` : ''}`, '');
+  });
+  if (items.length > show.length) lines.push(`…and ${items.length - show.length} more with fewer replies.`);
+  lines.push('Sales, introductions, HAF and Want to Buy left out. Send "new today" again any time.');
+  return lines.join('\n').slice(0, 3900);
+}
