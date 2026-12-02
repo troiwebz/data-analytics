@@ -232,26 +232,30 @@ delete bags.local.radar; tg = [];
 r = await bg.runRadar({ send: false, fast: true });
 ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.some((m) => m.method === 'sendMessage') && !bags.local.radar.lastBatch, r);
 
-// --- 1.27.3: "next casino" / "casino" - BHW search by relevance, up to 5 pages, sellers out, one list, never twice ---
+// --- 1.29: "casino" / "next casino" - FRESH + BUMPED, title search + family + boards, never twice ---
 {
-  delete bags.local.radar; bags.local.radarCfg = { on: true }; tg = []; claude = []; opened.length = 0;
+  bg.__fastForTest(true);
+  delete bags.local.radar; delete bags.local.nicheShown; delete bags.local.askReads; bags.local.radarCfg = { on: true }; tg = []; claude = []; opened.length = 0;
   let out = await say('next casino');
   const cards = tg.filter((m) => m.method === 'sendMessage' && m.reply_markup);
   const txt = cards.map((c) => c.text).join('\n');
-  ok('"next casino" reads BHW search, newest posts of 14 days, and sends ONE list', cards.length === 1 && /🔎 <b>casino<\/b> · \d+ thread\(s\) from 1 search page/.test(txt) && opened.some((u) => /search\/search\?keywords=casino&c\[newer_than\]=\d{4}-\d\d-\d\d&o=date/.test(u)), { n: cards.length, txt: txt.slice(0, 200), opened });
+  ok('1.29 "next casino": ONE list with FRESH and BUMPED sections', cards.length === 1 && /🆕 <b>FRESH<\/b>/.test(txt) && /🔁 <b>BUMPED<\/b>/.test(txt), { n: cards.length, txt: txt.slice(0, 300) });
+  ok('1.29 the search is TITLES only, 30 days, newest first', opened.some((u) => /search\/search\?keywords=casino&c\[title_only\]=1&c\[newer_than\]=\d{4}-\d\d-\d\d&o=date/.test(u)), opened);
+  ok('1.29 stays inside 8 BHW pages and reads the casino boards and family words too', opened.length <= 8 && opened.some((u) => /forums\/83\//.test(u)) && opened.some((u) => /keywords=gambling/.test(u)), opened);
   ok('no Claude used for a search', claude.length === 0);
-  ok('casino threads are 🔥 HOT', /🔥 HOT · <a href="[^"]+">Casino ads on TikTok/.test(txt));
+  ok('casino threads carry 🔥 and the fresh TikTok thread is in', /🔥 <a href="[^"]+">Casino ads on TikTok/.test(txt), txt);
+  ok('the gambling-word thread (family) is found too', /Gambling offers on push traffic/.test(txt));
   ok('Hire a Freelancer and the seller are left out', !/casino ads expert/.test(txt) && !/Casino backlinks \$5/.test(txt), txt);
-  ok('each thread once, with board, last post and replies', (txt.match(/Casino ads on TikTok/g) || []).length === 1 && /TikTok · last post .* · 2 replies/.test(txt));
-  const sentIds = Object.keys(bags.local.radar.sent || {});
-  ok('every thread shown is remembered as sent', sentIds.includes('3001') && sentIds.includes('3002'), sentIds);
+  ok('each thread once, with board, replies and page count', (txt.match(/Casino ads on TikTok/g) || []).length === 1 && /TikTok · started .* · 2 replies · 1 page/.test(txt), txt);
+  const shownIds = Object.keys(bags.local.nicheShown || {});
+  ok('every thread shown is remembered', shownIds.includes('3001') && shownIds.includes('3006'), shownIds);
   tg = []; out = await say('next casino');
-  ok('"next casino" again never repeats: nothing new, and it says so', !tg.some((m) => m.reply_markup) && /Nothing new for <b>casino<\/b>/.test(out), out.slice(-200));
-  delete bags.local.radar; tg = []; opened.length = 0;
+  ok('NO DUPLICATES: the same word again shows none of them', !tg.some((m) => m.reply_markup) && /none new since your last search/.test(out) && !/Casino ads on TikTok/.test(out), out.slice(-300));
+  delete bags.local.radar; delete bags.local.nicheShown; delete bags.local.askReads; tg = []; opened.length = 0;
   out = await say('casino');
-  ok('a plain word "casino" runs the same live search', tg.some((m) => m.reply_markup && /🔎 <b>casino<\/b>/.test(m.text)) && opened.some((u) => /keywords=casino&c\[newer_than\]=\d{4}-\d\d-\d\d&o=date/.test(u)), out.slice(0, 160));
+  ok('a plain word "casino" runs the same finder', tg.some((m) => m.reply_markup && /🔎 <b>casino<\/b>/.test(m.text)), out.slice(0, 160));
   tg = []; opened.length = 0; out = await say('ok');
-  ok('"ok" is chat, not a search', !opened.some((u) => /keywords=/.test(u)) && !/🔎 Searching/.test(out));
+  ok('"ok" is chat, not a search', !opened.some((u) => /keywords=/.test(u)) && !/🔎 Looking/.test(out));
   out = await say('mute affiliate journey');
   ok('"mute" saves the word', bags.local.radarCfg.muted.includes('affiliate journey') && /Muted words: affiliate journey/.test(out));
   out = await say('unmute affiliate journey');
@@ -262,13 +266,20 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
   ok('"next reset" is still HAF\'s too', !/🔎/.test(out));
   out = await say('radar help');
   ok('"radar help" lists every word you can send', /next casino/.test(out) && /mute/.test(out));
-  bags.local.radar = { ...(bags.local.radar || {}), searchLog: Array.from({ length: 10 }, () => Date.now()) };
+  bags.local.askReads = Array.from({ length: 12 }, () => Date.now()); opened.length = 0;
   out = await say('next crypto');
-  ok('more than 10 search pages in an hour is refused, with the wait', /10 search pages already this hour/.test(out), out.slice(0, 100));
-  bags.local.radar.searchLog = []; globalThis.__signedOut = true; tg = [];
+  ok('1.29 page budget: 12 request pages in an hour, the 13th waits, with the time', /used 12 BHW pages this hour/.test(out) && !opened.length, out.slice(0, 160));
+  bags.local.askReads = []; delete bags.local.nicheShown; globalThis.__signedOut = true; tg = [];
   out = await say('next casino');
   ok('signed out of BHW: says so plainly', /signed out of BHW/.test(out), out.slice(0, 200));
   globalThis.__signedOut = false;
+  delete bags.local.radar; delete bags.local.nicheShown; bags.local.askReads = []; tg = []; opened.length = 0;
+  out = await say('compare casino');
+  ok('1.29 "compare casino": a score table for A, B, C, D, a winner, then the combined list', /🧪 <b>compare casino<\/b>/.test(out) && /A · title search/.test(out) && /B · word family/.test(out) && /C · board pages/.test(out) && /D · already read today/.test(out) && /🏆 Best for "casino"/.test(out) && tg.some((m) => m.reply_markup && /🆕 <b>FRESH<\/b>/.test(m.text)), out.slice(0, 600));
+  ok('compare stays inside 10 pages and saves the scores', opened.length <= 10 && !!bags.local.nicheScores?.casino?.winner, { n: opened.length, s: bags.local.nicheScores });
+  out = await say('status');
+  ok('"status" shows BHW pages this hour and the request budget', /BHW pages this hour: \d+ \(your requests: \d+ of 12\)/.test(out), out.slice(0, 200));
+  bags.local.askReads = [];
 }
 
 // --- 1.16: the 15-minute new-thread watch --------------------------------------------------------

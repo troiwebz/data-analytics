@@ -423,9 +423,9 @@ export function familyFor(keyword, saved) {
 }
 
 /** BHW's signed-in search: posts and threads, newest first, since `days` ago. */
-export function searchUrl(term, { days = 7, now = Date.now() } = {}) {
+export function searchUrl(term, { days = 7, now = Date.now(), titleOnly = false } = {}) {
   const since = new Date(now - days * 86400000).toISOString().slice(0, 10);
-  return `https://www.blackhatworld.com/search/search?keywords=${encodeURIComponent(term)}&c[newer_than]=${since}&o=date`;
+  return `https://www.blackhatworld.com/search/search?keywords=${encodeURIComponent(term)}${titleOnly ? '&c[title_only]=1' : ''}&c[newer_than]=${since}&o=date`;
 }
 
 /**
@@ -457,7 +457,7 @@ export function extractRadarSearch() {
     rows.push({ threadId: m[2], url: `${m[1]}/`, kind, title: (a.textContent || '').trim().replace(/^Re:\s*/i, ''),
       author: ((minor.querySelector('.username') || {}).textContent || '').trim(),
       at: isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : null,
-      replyCount: parseInt(String((txt.match(/Replies:\s*([\d,]+)/) || [])[1] || '').replace(/,/g, ''), 10) || 0,
+      replyCount: /Replies:\s*[\d,]+/.test(txt) ? parseInt(String(txt.match(/Replies:\s*([\d,]+)/)[1]).replace(/,/g, ''), 10) : null,   // 1.29: unknown is null, never a fake 0
       forum: String((txt.match(/Forum:\s*(.+?)\s*$/) || [])[1] || '').trim(),
       snippet: String((c.querySelector('.contentRow-snippet') || {}).textContent || '').replace(/\s+/g, ' ').trim().slice(0, 400) });
   }

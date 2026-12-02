@@ -179,7 +179,15 @@ export function extractThread() {
  * Open a page in a background tab, let it load, pause like a reader would,
  * run `func` inside it, close the tab. Throws when the page is a wall.
  */
+/** 1.29: every BHW page this extension opens, timestamped, so "status" and the request budget can count them. */
+export async function noteRead(now = Date.now()) {
+  try { const { bhwReads = [] } = await chrome.storage.local.get('bhwReads'); await chrome.storage.local.set({ bhwReads: [...bhwReads.filter((t) => now - t < 3600000), now].slice(-400) }); } catch { /* counting must never stop a read */ }
+}
+export async function readsLastHour(now = Date.now()) {
+  try { const { bhwReads = [] } = await chrome.storage.local.get('bhwReads'); return bhwReads.filter((t) => now - t < 3600000).length; } catch { return 0; }
+}
 export async function readInTab(url, func, { settleMs, args = [] } = {}) {
+  await noteRead();
   const tab = await chrome.tabs.create({ url, active: false });
   try {
     await waitForTabLoad(tab.id);

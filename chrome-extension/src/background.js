@@ -30,7 +30,8 @@ import { getIndex, upsertIndex, patchIndex, searchIndex, indexStats } from './th
 import { addToBank, bankMatches, bankStats } from './bank.js';
 import { materialMessages } from './material.js';
 import { runLab, runReviewLab, FILL_SYSTEM, parseFill, IDEAS_SYSTEM, ideasPrompt, parseIdeas } from './lab.js';
-import { readListingTab, readListingPages, readThreadTab, readThreadsInTabs, readSearchTab, WHATS_NEW, onPageRead, readInTab, extractThread, pageHtml } from './browse.js';
+import { readListingTab, readListingPages, readThreadTab, readThreadsInTabs, readSearchTab, WHATS_NEW, onPageRead, readInTab, extractThread, pageHtml, readsLastHour } from './browse.js';
+import * as niche from './niche.js';
 // The inbox is fetched; when Cloudflare answers the fetch with its check page, it is read in a real tab instead.
 setPageReader(async (url) => { try { const r = await readInTab(url, pageHtml); return r && r.html; } catch { return ''; } });
 import { pushLeads, fetchApproved, reportResult, fetchRecent } from './sync.js';
@@ -1112,6 +1113,7 @@ export async function statusReport(cfg) {
     await checkLine(cfg),
     '',
     '<b>⚙️ System</b>',
+    `BHW pages this hour: ${await readsLastHour()} (your requests: ${niche.ASK_PAGES_PER_HOUR - (await askPagesLeft()).left} of ${niche.ASK_PAGES_PER_HOUR})`,
     `Copies: ${describeOwner(await ownership().catch(() => null))}`,
     `Account: ${cfg.boundAccount ? `tied to ${escHtml(cfg.boundAccount)}` : 'not tied (Settings → This copy works for BHW account)'}${(await loginMismatch(cfg)) ? ' - ⚠️ ' + escHtml(await loginMismatch(cfg)) : ''}`
       + ((await conflictMinutes()) ? ` · 🚨 another program was reading this bot ${await conflictMinutes()} min ago` : ''),
@@ -2889,56 +2891,129 @@ const setRadarCfg = async (patch) => { const { [RADAR_CFG]: c = {} } = await chr
  * HAF's own "next" / "next 5" (a number or nothing) is untouched: only a word
  * after "next" comes here.
  */
-async function radarSearch(keyword, n, cfg) {
-  // 1.27.3: plain and cheap - BHW's own search, newest post first, up to 5 pages read slowly,
-  // sellers / sales boards / introductions out, one list of up to 10 you have not been sent. No Claude.
-  const rc = await getRadarCfg();
-  const chat = cfg.telegramChatId;
-  let st = await getRadar();
-  const kw = String(keyword || '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 60);
-  const until = await radarPaused();
-  if (until) { await telegram.say(chat, `🔎 BHW asked us to slow down; searching again from ${new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. HAF keeps working.`); return; }
-  // At most 10 search pages an hour (two full searches): a burst of search pages is what draws a wall.
-  const hour = (st.searchLog || []).filter((t) => Date.now() - t < 3600000);
-  const left = SEARCH_PAGES_PER_HOUR - hour.length;
-  if (left < 1) { const wait = Math.ceil((Math.min(...hour) + 3600000 - Date.now()) / 60000); await telegram.say(chat, `🔎 ${SEARCH_PAGES_PER_HOUR} search pages already this hour. Send it again in ${wait} min.`); return; }
-  const want = Math.min(10, Math.max(1, n || 10));
-  const maxPages = Math.min(SEARCH_MAX_PAGES, left);
-  await telegram.say(chat, `🔎 Searching BHW for <b>${h(kw)}</b> - up to ${maxPages} page(s), latest posts from the last ${SEARCH_DAYS} days, slowly (about ${Math.ceil(maxPages * 0.5)} min). HAF keeps working.`, { html: true });
-  await jobStart(`Search: ${kw}`);
-  try {
-    const found = new Map();
-    let first = null, read = 0;
-    for (let p = 1; p <= maxPages && found.size < want; p++) {
-      const url = p === 1 ? searchUrl(kw, { days: SEARCH_DAYS }) : searchPage(first, p);   // 1.27.4: newest post first, last 14 days (relevance gave 100-day-old threads)
-      if (!url) break;
-      const page = await readInTab(url, extractRadarSearch);
-      read++;
-      st = await getRadar(); await setRadar({ ...st, searchLog: [...(st.searchLog || []).filter((t) => Date.now() - t < 3600000), Date.now()] });
-      if (!page.loggedIn) { await telegram.say(chat, '🔎 This Chrome is signed out of BHW, so search is unavailable. Sign in to BHW on the server and send it again.'); return; }
-      if (p === 1) first = page.url;
-      st = await getRadar();
-      for (const r of filterSearch(page.rows || [], st, { muted: rc.muted, days: SEARCH_DAYS })) {
-        if (SELLER_TITLE.test(r.title) || WELCOME_TITLE.test(r.title) || /cloak/i.test(`${r.forum} ${r.title}`)) continue;
-        if (!found.has(r.threadId)) found.set(r.threadId, { ...r, section: r.forum, hot: HOT_TITLE.test(r.title) });
-      }
-      if (!page.next) break;
-      if (p < maxPages && found.size < want) await new Promise((r) => setTimeout(r, 20000 + Math.random() * 15000));   // a person reading, not a burst
-    }
-    const items = [...found.values()].sort((a, b) => new Date(b.lastActivityAt) - new Date(a.lastActivityAt)).slice(0, want);   // latest post first: bumped threads on top
-    if (!items.length) { await telegram.say(chat, `🔎 Nothing new for <b>${h(kw)}</b> in ${read} page(s) - sales threads left out, and threads you were already sent are not repeated. Try another word.`, { html: true }); return; }
-    st = await getRadar();
-    const mid = await telegram.sendCard(chat, formatSearchList(items, { keyword: kw, pages: read }), batchKeyboard(items));
-    const cards = { ...(st.cards || {}) };
-    if (mid) cards[String(mid)] = { kind: 'batch', ids: items.map((q) => q.threadId), at: Date.now(), items: Object.fromEntries(items.map((q) => [q.threadId, { threadId: q.threadId, url: q.url, title: q.title, section: q.section, lastActivityAt: q.lastActivityAt, replyCount: q.replyCount, brief: null }])) };
-    await saveRadar({ ...markSent(st, items.map((q) => q.threadId)), cards: Object.fromEntries(Object.entries(cards).filter(([, v]) => v && v.ids).slice(-100)) });
-    await log(`Search "${kw}": ${read} page(s), ${items.length} thread(s) sent`);
-  } catch (e) {
-    if (/blocked/i.test(e.message)) await radarWall(e.message);
-    await log(`Search: ${e.message}`, 'error');
-    await telegram.say(chat, `🔎 Search stopped: ${/blocked/i.test(e.message) ? 'BHW asked us to slow down - paused for a while, HAF keeps working' : e.message}`);
-  } finally { await jobEnd(); }
+async function radarSearch(keyword, n, cfg) { return nicheRun(keyword, cfg); }   // 1.29: every search word goes through the fresh + bumped finder
+
+const NICHE_SHOWN = 'nicheShown', ASK_LOG = 'askReads';
+const gapMs = () => (fastRuns ? 0 : 20000 + Math.random() * 15000);   // 20-35 s between any two pages: a person reading, never a burst
+async function askPagesLeft(now = Date.now()) {
+  const { [ASK_LOG]: log0 = [] } = await chrome.storage.local.get(ASK_LOG);
+  const hour = log0.filter((t) => now - t < 3600000);
+  return { left: niche.ASK_PAGES_PER_HOUR - hour.length, waitMin: hour.length ? Math.ceil((Math.min(...hour) + 3600000 - now) / 60000) : 0 };
 }
+async function noteAsk() {
+  const { [ASK_LOG]: log0 = [] } = await chrome.storage.local.get(ASK_LOG);
+  await chrome.storage.local.set({ [ASK_LOG]: [...log0.filter((t) => Date.now() - t < 3600000), Date.now()] });
+}
+/** "👥 Online 1,240 · traffic HIGH" from the saved readings; reads the online page itself at most once an hour, from the request budget. */
+async function onlineLine(allowRead) {
+  try {
+    let { samples, meta } = await getPulse();
+    if (allowRead && (!meta.lastReadAt || Date.now() - meta.lastReadAt > 3600000) && (await askPagesLeft()).left > 0) {
+      await noteAsk(); await pulseRead({ force: true }).catch(() => {}); ({ samples, meta } = await getPulse());
+    }
+    const last = meta.last;
+    if (!last || last.members == null || Date.now() - (last.ts || 0) > 3 * 3600000) return '';
+    const label = pulse.labelOf(last.members, pulse.thresholds(samples));
+    return `👥 Online ${Number(last.members).toLocaleString('en-US')}${label ? ` · traffic ${label.toUpperCase()}` : ''}`;
+  } catch { return ''; }
+}
+
+/**
+ * 1.29: one keyword -> up to 5 FRESH + 10 BUMPED threads, never one you were shown before (a bumped one comes back only
+ * after a newer post). Reads at most 8 BHW pages, 20-35 s apart, and stops as soon as the list is full.
+ * compare = run A, B, C and D each on their own and send the score table, then the combined list.
+ */
+async function nicheRun(keyword, cfg, { compare = false } = {}) {
+  const chat = cfg.telegramChatId;
+  const kw = String(keyword || '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!kw) return;
+  const until = await radarPaused();
+  if (until) { await telegram.say(chat, `🔎 BHW asked us to slow down; reading again from ${new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. HAF keeps working.`); return; }
+  const budget = await askPagesLeft();
+  if (budget.left < 2) { await telegram.say(chat, `🔎 Your requests used ${niche.ASK_PAGES_PER_HOUR} BHW pages this hour (the safe limit). Send it again in ${budget.waitMin} min. HAF keeps working.`); return; }
+  const maxPages = Math.min(compare ? niche.COMPARE_PAGES : niche.PAGES_PER_ASK, budget.left);
+  const rc = await getRadarCfg();
+  const terms = niche.familyTerms(kw, rc.searchFamilies || {});
+  const rx = niche.relevanceRx(terms);
+  const muted = (rc.muted || []).length ? new RegExp((rc.muted || []).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'i') : null;
+  const tz = zoneOf(cfg);
+  const today = pulse.partsOf(Date.now(), tz).date;
+  const bumpSince = (() => { let t = Date.now() - 24 * 3600000; for (let i = 0; i < 48 && pulse.partsOf(t, tz).date === pulse.partsOf(Date.now() - 24 * 3600000, tz).date; i++) t -= 3600000; return t + 3600000; })();   // start of yesterday, your clock
+  void today;
+  await telegram.say(chat, compare
+    ? `🧪 Comparing 4 ways to find <b>${h(kw)}</b> threads, slowly: up to ${maxPages} BHW pages, about ${Math.ceil(maxPages * 0.5)} min. HAF keeps working.`
+    : `🔎 Looking for fresh and bumped <b>${h(kw)}</b> threads: up to ${maxPages} BHW pages, slowly (about ${Math.ceil(maxPages * 0.5)} min). HAF keeps working.`, { html: true });
+  await jobStart(`${compare ? 'Compare' : 'Search'}: ${kw}`);
+  const all = new Map();
+  const per = { A: new Map(), B: new Map(), C: new Map(), D: new Map() };
+  const pagesBy = { A: 0, B: 0, C: 0, D: 0 };
+  let read = 0, stopped = '';
+  const st0 = await getRadar();
+  const { [NICHE_SHOWN]: shown0 = {} } = await chrome.storage.local.get(NICHE_SHOWN);
+  const shown = { ...Object.fromEntries(Object.entries(st0.sent || {}).map(([id, t]) => [id, { at: t, lastActivityAt: new Date(t).toISOString() }])), ...shown0 };
+  const judge = (map) => niche.classify([...map.values()], { rx, shown, state: st0, bumpSince, muted });
+  const full = () => { const r = judge(all); return r.fresh.length >= niche.FRESH_MAX && r.bumped.length >= niche.BUMPED_MAX; };
+  const add = (rows, m) => { niche.addRows(all, rows, m); niche.addRows(per[m], rows, m); };
+  try {
+    // D: free - what was already read today.
+    { const { newDay: store = {} } = await chrome.storage.local.get('newDay'); add(Object.values(store).filter((r) => rx && rx.test(r.title || '')), 'D'); }
+    const hitForums = [];
+    const read1 = async (m, url, func, after) => {
+      if (read >= maxPages) return null;
+      if (read) await new Promise((r) => setTimeout(r, gapMs()));
+      await noteAsk(); read++; pagesBy[m]++;
+      const page = await readInTab(url, func);
+      if (page && page.loggedIn === false) throw new Error('signed out of BHW');
+      if (after) after(page);
+      return page;
+    };
+    const search = async (m, term) => read1(m, searchUrl(term, { days: niche.SEARCH_DAYS, titleOnly: true }), extractRadarSearch, (p) => { for (const r of p.rows || []) hitForums.push(r.forum); add(p.rows, m); });
+    const steps = [];
+    steps.push(() => search('A', kw));
+    const famWords = terms.filter((t) => t !== kw).slice(0, 3);
+    let boardsDone = false;
+    const boards = () => niche.boardsFor(kw, rc.forumList || [], hitForums);
+    steps.push(async () => { boardsDone = true; const b = boards()[0]; if (b) await read1('C', boardUrl(b), extractRadarListing, (p) => add((p.rows || []).map((r) => ({ ...r, forum: r.forum || b.name, forumNode: r.forumNode || b.id })), 'C')); });
+    if (famWords[0]) steps.push(() => search('B', famWords[0]));
+    steps.push(async () => { const b = boards()[1]; if (b) await read1('C', boardUrl(b), extractRadarListing, (p) => add((p.rows || []).map((r) => ({ ...r, forum: r.forum || b.name, forumNode: r.forumNode || b.id })), 'C')); });
+    if (famWords[1]) steps.push(() => search('B', famWords[1]));
+    steps.push(async () => { const b = boards()[2]; if (b) await read1('C', boardUrl(b), extractRadarListing, (p) => add((p.rows || []).map((r) => ({ ...r, forum: r.forum || b.name, forumNode: r.forumNode || b.id })), 'C')); });
+    if (famWords[2]) steps.push(() => search('B', famWords[2]));
+    void boardsDone;
+    for (const step of steps) {
+      if (read >= maxPages) break;
+      if (!compare && full()) break;
+      await step();
+    }
+  } catch (e) {
+    stopped = e.message;
+    if (/blocked/i.test(e.message)) await radarWall(e.message);
+    await log(`Search ${kw}: ${e.message}`, 'error');
+  } finally { await jobEnd(); }
+  if (/signed out/.test(stopped)) { await telegram.say(chat, '🔎 This Chrome is signed out of BHW, so search is unavailable. Sign in to BHW on the server and send it again.'); return; }
+  const res = judge(all);
+  const online = await onlineLine(true);
+  if (compare) {
+    const scores = ['A', 'B', 'C', 'D'].map((m) => { const r = judge(per[m]); const vals = [...per[m].values()]; return { method: m, pages: pagesBy[m], fresh: r.fresh.length + r.moreFresh, bumped: r.bumped.length + r.moreBumped, relevant: vals.filter((c) => rx && rx.test(`${c.title} ${c.snippet || ''}`)).length, total: vals.length }; });
+    const winner = niche.pickWinner(scores);
+    await telegram.say(chat, niche.formatCompare(kw, scores, { winner }) + (stopped ? `\n\n⚠️ Stopped early: ${/blocked/i.test(stopped) ? 'BHW asked us to slow down - everything pauses for 2 hours' : stopped}` : ''), { html: true });
+    const { nicheScores = {} } = await chrome.storage.local.get('nicheScores');
+    await chrome.storage.local.set({ nicheScores: { ...nicheScores, [kw]: { at: Date.now(), scores, winner } } });
+  }
+  const items = [...res.fresh, ...res.bumped];
+  const text = niche.formatNiche(kw, res, { online, pages: read }) + (stopped && !compare ? `\n\n⚠️ Stopped early: ${/blocked/i.test(stopped) ? 'BHW asked us to slow down - everything pauses for 2 hours' : stopped}` : '');
+  if (!items.length) { await telegram.say(chat, text, { html: true }); return; }
+  const mid = await telegram.sendCard(chat, text, batchKeyboard(items));
+  const st = await getRadar();
+  const cards = { ...(st.cards || {}) };
+  if (mid) cards[String(mid)] = { kind: 'batch', ids: items.map((q) => q.threadId), at: Date.now(), items: Object.fromEntries(items.map((q) => [q.threadId, { threadId: q.threadId, url: q.url, title: q.title, section: q.forum, lastActivityAt: q.lastActivityAt, replyCount: q.replyCount ?? 0, brief: null }])) };
+  await saveRadar({ ...markSent(st, items.map((q) => q.threadId)), cards: Object.fromEntries(Object.entries(cards).filter(([, v]) => v && v.ids).slice(-100)) });
+  const { [NICHE_SHOWN]: sh = {} } = await chrome.storage.local.get(NICHE_SHOWN);
+  await chrome.storage.local.set({ [NICHE_SHOWN]: niche.remember(sh, items) });
+  await log(`Search "${kw}": ${read} page(s), ${res.fresh.length} fresh + ${res.bumped.length} bumped sent`);
+}
+export const __nicheRunForTest = (kw, cfg, o) => { fastRuns = true; return nicheRun(kw, cfg, o); };
+export const __fastForTest = (on = true) => { fastRuns = on; };
 const SEARCH_PAGES_PER_HOUR = 10, SEARCH_MAX_PAGES = 5, SEARCH_DAYS = 14;
 /** Page n of a BHW search result, the way BHW writes it: /search/45765323/?page=2&q=casino&o=relevance */
 const searchPage = (firstUrl, n) => {
@@ -2949,6 +3024,7 @@ const searchPage = (firstUrl, n) => {
 async function radarCommand(body, cfg) {
   const text = String(body || '').trim();
   let x;
+  if ((x = text.match(/^\/?compare\s+([a-z][a-z0-9 .+-]{1,40}?)\s*[.!]?$/i))) { await nicheRun(x[1].trim(), cfg, { compare: true }); return true; }
   if ((x = text.match(/^\/?next\s+([a-z][a-z0-9 .+-]{1,40}?)\s*(\d{1,2})?\s*[.!]?$/i)) && !/^(reset|all|more)$/i.test(x[1].trim())) { await radarSearch(x[1].trim(), x[2] ? Number(x[2]) : 0, cfg); return true; }
   if ((x = text.match(/^\/?family\s+([a-z][a-z0-9 .+-]{1,40})\s*$/i))) {
     const rc = await getRadarCfg(); const kw = x[1].toLowerCase().trim(); const f = familyFor(kw, rc.families);
@@ -3832,8 +3908,8 @@ export const GUIDE = [
   '',
   '<b>Daily</b>',
   '<b>new today</b> (or <b>new</b>) - threads started today, most replies first, then views. 🔥 = casino',
-  '<b>casino</b> / <b>peptides</b> / any word - live BHW search, last 14 days, latest first, sales out',
-  '<b>next casino</b> - the next batch, no repeats',
+  '<b>casino</b> / <b>pbn</b> / <b>peptides</b> / any word - 🆕 up to 5 FRESH (last 3 days) + 🔁 up to 10 BUMPED since yesterday, max 2 pages long, never repeated',
+  '<b>compare casino</b> - tests 4 ways to find threads and says which works best',
   '',
   '<b>HAF and Want to Buy</b> (these run on their own)',
   '<b>haf</b> / <b>haf 24</b> - HAF threads with no DM and no reply yet',
@@ -3860,10 +3936,10 @@ async function pinGuide(cfg) {
   return !!id;
 }
 async function guideOnce() {
-  const { guidePinned1281 } = await chrome.storage.local.get('guidePinned1281');
-  if (guidePinned1281) return;
+  const { guidePinned129 } = await chrome.storage.local.get('guidePinned129');
+  if (guidePinned129) return;
   const cfg = await getConfig();
-  if (await pinGuide(cfg)) await chrome.storage.local.set({ guidePinned1281: Date.now() });
+  if (await pinGuide(cfg)) await chrome.storage.local.set({ guidePinned129: Date.now() });
 }
 
 const HELP = [
@@ -3897,7 +3973,7 @@ const HELP = [
   '',
   '<b>Search</b>',
   '<b>new today</b> (or just <b>new</b>) - every discussion thread started today, most replies first, then views',
-  '<b>casino</b> (any word) - live BHW search, last 14 days, latest first, sales left out (up to 5 pages) · <b>next casino</b> - the next batch',
+  '<b>casino</b> (any word) - up to 5 FRESH threads (last 3 days) + 10 BUMPED since yesterday, max 2 pages long, never repeated; reads at most 8 BHW pages slowly · <b>compare casino</b> - which way finds the most',
   '<b>casino new</b> · <b>casino bump</b> · <b>casino done</b> - only fresh, only bumped, only answered',
   '',
   '<b>What is watched</b>',
