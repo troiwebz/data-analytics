@@ -3055,7 +3055,7 @@ async function kwRun(keyword, cfg) {
   await telegram.say(chat, `🔎 Searching BHW for <b>${h(kw)}</b>: up to ${kws.KW_PAGES} pages, slowly (about ${fastRuns ? 0 : 1}-2 min). Counts first, then you pick.`, { html: true });
   await jobStart(`Search: ${kw}`);
   const rows = [];
-  let pages = 0, stopped = '', url = `${searchUrl(kw, { days: kws.KW_DAYS })}&grouped=1`;
+  let pages = 0, stopped = '', url = `${searchUrl(kw, { days: kws.KW_DAYS, titleOnly: true })}&grouped=1`;   // 1.32.2: titles only - every hit is a thread with its reply count (a hit in a reply has none)
   try {
     for (let p = 1; p <= kws.KW_PAGES && url; p++) {
       if (p > 1) await new Promise((r) => setTimeout(r, gapMs()));

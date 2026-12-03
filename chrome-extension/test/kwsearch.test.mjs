@@ -107,6 +107,9 @@ ok('each list send adds 1 to the count and stores the reply count', sh['40'].n =
   const all = [...K.categoriesKeyboard().inline_keyboard.flat(), ...K.CLUSTERS.flatMap((c) => K.clusterKeyboard(c).inline_keyboard.flat())];
   ok('1.32: every button fits Telegram (callback data under 64 bytes)', all.every((b) => Buffer.byteLength(b.callback_data) <= 64));
   ok('1.32: a keyword button maps back to its word', K.wordOf('pbn.4') === 'niche edits' && K.wordOf('buyer.0') === 'looking for' && K.wordOf('x.1') === ''); }
+
+{ const it = kws.applyMetrics([{ ...R(950, 'Slow thread', { rep: 4, h: 24 * 20 }) }], {}, now)[0];
+  ok('1.32.2: a slow thread shows <1/day, never 0/day', /4 replies · 1 page · <1\/day/.test(kws.lineOf(it, { now })), kws.lineOf(it, { now })); }
 // ---- live run ----
 globalThis.__searchCalls = 0;
 globalThis.__searchPages = [
@@ -118,7 +121,7 @@ globalThis.__searchPages = [
 opened.length = 0; sent = [];
 await bg.__kwRunForTest('casino', cfg);
 ok('one search for the word only, 3 pages max (page 4 never read)', globalThis.__searchCalls === 3 && opened.length === 3 && opened.every((u) => /blackhatworld\.com\/search/.test(u)), { calls: globalThis.__searchCalls, opened });
-ok('first page: newest first, last 30 days, threads grouped', /keywords=casino/.test(opened[0]) && /o=date/.test(opened[0]) && /newer_than/.test(opened[0]) && /grouped=1/.test(opened[0]), opened[0]);
+ok('first page: thread titles only, newest first, last 30 days, threads grouped', /c\[title_only\]=1/.test(opened[0]) && /keywords=casino/.test(opened[0]) && /o=date/.test(opened[0]) && /newer_than/.test(opened[0]) && /grouped=1/.test(opened[0]), opened[0]);
 const sum = sent[sent.length - 1];
 ok('summary: totals, groups with NEW/seen split, duplicates removed, reply buckets', /<b>5<\/b> threads found \(2 duplicates removed\)/.test(sum.text) && /Buyers.*<b>3<\/b> - 3 NEW, 0 seen before/.test(sum.text) && /Replies: 0-5 on 4 · 6-20 on 0 · 20\+ on 1/.test(sum.text), sum.text);
 ok('summary has the buttons', JSON.stringify(sum.kb).includes('kw:buyers') && JSON.stringify(sum.kb).includes('kw:services') && JSON.stringify(sum.kb).includes('kw:low'), sum.kb);

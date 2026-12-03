@@ -240,7 +240,7 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
   const cards = tg.filter((m) => m.method === 'sendMessage' && m.reply_markup);
   const txt = cards.map((c) => c.text).join('\n');
   ok('1.30 "next casino": ONE count summary with buttons', cards.length === 1 && /threads found/.test(txt) && /What do you want\?/.test(txt) && JSON.stringify(cards[0].reply_markup).includes('kw:buyers'), { n: cards.length, txt: txt.slice(0, 300) });
-  ok('1.30 one search for the word only: 30 days, newest first, grouped as threads', opened.length >= 1 && opened.length <= 3 && opened.every((u) => /search/.test(u)) && /search\/search\?keywords=casino&c\[newer_than\]=\d{4}-\d\d-\d\d&o=date&grouped=1/.test(opened[0]) && !opened.some((u) => /keywords=gambling|forums\//.test(u)), opened);
+  ok('1.32.2 one search for the word only: thread titles, 30 days, newest first, grouped as threads', opened.length >= 1 && opened.length <= 3 && opened.every((u) => /search/.test(u)) && /search\/search\?keywords=casino&c\[title_only\]=1&c\[newer_than\]=\d{4}-\d\d-\d\d&o=date&grouped=1/.test(opened[0]) && !opened.some((u) => /keywords=gambling|forums\//.test(u)), opened);
   ok('no Claude used for a search', claude.length === 0);
   ok('the summary splits buyers / services / questions with NEW and seen counts', /Buyers[^\n]*NEW, \d+ seen before/.test(txt) && /Replies: 0-5 on \d+/.test(txt), txt);
   tg = []; let tapOut = await bg.__kwTapForTest({ threadId: 'questions' }, await (await import('../src/config.js')).getConfig());

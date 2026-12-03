@@ -127,7 +127,7 @@ const split = (list) => { const n = list.filter((i) => !i.seen).length; return `
 
 /** The count summary sent first. */
 export function formatSummary(kw, g, { total, dupes = 0, pages = 0, online = '' } = {}) {
-  const lines = [`🔎 <b>${esc(kw)}</b> - BHW search, ${pages} page${pages === 1 ? '' : 's'}, newest first, last ${KW_DAYS} days`];
+  const lines = [`🔎 <b>${esc(kw)}</b> - BHW search in thread titles, ${pages} page${pages === 1 ? '' : 's'}, newest first, last ${KW_DAYS} days`];
   if (online) lines.push(online);
   lines.push('');
   if (!total) { lines.push('Nothing found for this word in the last 30 days.'); return lines.join('\n'); }
@@ -163,7 +163,7 @@ export function lineOf(i, { now = Date.now(), tz } = {}) {
   const rep = i.replyCount == null ? 'replies ?' : `${i.replyCount} repl${i.replyCount === 1 ? 'y' : 'ies'}`;
   const since = i.seen && i.since != null ? ` (+${i.since} since)` : '';
   const pg = i.pages ? ` · ${i.pages} page${i.pages === 1 ? '' : 's'}` : '';
-  const rate = i.perDay != null && i.replyCount ? ` · ${i.perDay}/day` : '';
+  const rate = i.perDay != null && i.replyCount ? ` · ${i.perDay < 1 ? '<1' : i.perDay}/day` : '';
   const grew = i.grew ? ` · +${i.grew.d} in ${i.grew.h} h` : '';
   const title = String(i.title || '').length > 90 ? `${String(i.title).slice(0, 88)}…` : i.title;
   return `${i.hot ? '🔥 ' : ''}${tag} <a href="${esc(i.url)}">${esc(title)}</a>\n      ${when(i.at, now, tz)} · ${rep}${since}${pg}${rate}${grew}${i.forum ? ` · ${esc(i.forum)}` : ''}`;
