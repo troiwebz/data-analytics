@@ -1,0 +1,18 @@
+// 1.31.3: one line per version - sent to Telegram after an update lands ("✅ updated 1.31.2 -> 1.31.3").
+// Add the new version's line here with every release.
+export const CHANGES = {
+  '1.31.3': 'Telegram tells you after every update: the version and what changed.',
+  '1.31.2': 'Lists keep every link; pages, replies a day, growth since last look and 🔥 going hot; only the newest guide stays pinned.',
+  '1.31.1': '"new" reads up to 10 pages and stops at what you already got; 15 request pages an hour.',
+  '1.31.0': '"new" = newest threads counted by topic with buttons; today/stats use your local date.',
+  '1.30.0': 'Keyword search: counts first, then Buyers / Services / Questions / Low replies lists with links and NEW / (n).',
+  '1.29.3': 'BHW check: 10-minute re-checks, nothing reads during a pause, check tab kept for your tick.',
+  '1.29.2': 'Much lighter background reading: HAF every 3 min and the WTB board; everything else on request.'
+};
+const parts = (v) => String(v || '0').split('.').map((n) => parseInt(n, 10) || 0);
+export function newer(a, b) { const x = parts(a), y = parts(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; }
+/** The Telegram text for an update from -> to (every version in between, newest first, max 5). */
+export function updateText(from, to) {
+  const lines = Object.keys(CHANGES).filter((v) => newer(v, from || '0') && !newer(v, to)).sort((a, b) => (newer(a, b) ? -1 : 1)).slice(0, 5).map((v) => `• ${v}: ${CHANGES[v]}`);
+  return `✅ HAF Watcher updated${from ? ` ${from} →` : ' to'} ${to}${lines.length ? `\n\nWhat's new:\n${lines.join('\n')}` : ''}`;
+}

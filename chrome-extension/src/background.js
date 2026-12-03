@@ -33,6 +33,7 @@ import { runLab, runReviewLab, FILL_SYSTEM, parseFill, IDEAS_SYSTEM, ideasPrompt
 import { readListingTab, readListingPages, readThreadTab, readThreadsInTabs, readSearchTab, WHATS_NEW, onPageRead, readInTab, extractThread, pageHtml, readsLastHour, isChallengePage } from './browse.js';
 import * as niche from './niche.js';
 import * as kws from './kwsearch.js';
+import { updateText, newer as versionNewer } from './changes.js';
 // The inbox is fetched; when Cloudflare answers the fetch with its check page, it is read in a real tab instead.
 setPageReader(async (url) => { try { const r = await readInTab(url, pageHtml); return r && r.html; } catch { return ''; } });
 import { pushLeads, fetchApproved, reportResult, fetchRecent } from './sync.js';
@@ -297,7 +298,26 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   // Rows duplicated before leads were keyed by thread id.
   const d = await dedupeLeads().catch(() => null);
   if (d?.removed) await log(`removed ${d.removed} duplicate row(s)`);
+  await announceUpdate().catch(() => {});
 });
+
+/**
+ * 1.31.3: after an update lands, Telegram says so once - "✅ HAF Watcher updated 1.31.2 → 1.31.3" and what changed.
+ * Keyed on the last version announced, so a plain Reload of the same version says nothing, and it is retried by
+ * the minute tick if Telegram was not ready yet (keys loading right after the update).
+ */
+export async function announceUpdate() {
+  const now = chrome.runtime.getManifest().version;
+  const { announcedVersion } = await chrome.storage.local.get('announcedVersion');
+  if (announcedVersion === now) return { skipped: 'same' };
+  if (announcedVersion && !versionNewer(now, announcedVersion)) { await chrome.storage.local.set({ announcedVersion: now }); return { skipped: 'older' }; }
+  const cfg = await getConfig();
+  if (!cfg.telegramChatId || !(await telegram.hasToken().catch(() => false))) return { skipped: 'telegram not ready' };
+  await telegram.say(cfg.telegramChatId, updateText(announcedVersion || '', now));
+  await chrome.storage.local.set({ announcedVersion: now });
+  await log(`told Telegram about the update to ${now}`);
+  return { sent: now };
+}
 
 /** A cheap fingerprint of everything that decides how a draft reads. */
 const templateStamp = (cfg) => {
@@ -538,6 +558,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => alive(async () => {
       await mobileTick().catch((e) => log(`phone dashboard: ${e.message}`, 'error'));
     }
     if (alarm.name === UPDATE_ALARM) await takeKeysFile();
+    if (alarm.name === UPDATE_ALARM) await announceUpdate().catch(() => {});
     // One-off repairs also run here: when Chrome itself loads a new version
     // (a profile window opened, Chrome restarted) the install/update event
     // never fires, and the repair would wait for ever. Each runs once only.
