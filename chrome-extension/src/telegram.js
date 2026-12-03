@@ -894,6 +894,10 @@ export async function sayPinned(chatId, html) {
   try { m = await call('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true }); }
   catch { try { m = await call('sendMessage', { chat_id: chatId, text: stripTags(html), disable_web_page_preview: true }); } catch { return null; } }
   const id = m?.message_id;
-  if (id) { try { await call('pinChatMessage', { chat_id: chatId, message_id: id, disable_notification: true }); } catch { /* pin refused: the message is still there */ } }
+  if (id) {
+    // 1.31.2: only the newest guide stays pinned - every older pin in this bot chat is removed first.
+    try { await call('unpinAllChatMessages', { chat_id: chatId }); } catch { /* nothing pinned, or not allowed: pin anyway */ }
+    try { await call('pinChatMessage', { chat_id: chatId, message_id: id, disable_notification: true }); } catch { /* pin refused: the message is still there */ }
+  }
   return id || null;
 }

@@ -80,6 +80,27 @@ ok('each list send adds 1 to the count and stores the reply count', sh['40'].n =
 
 { const N = Date.parse('2026-12-04T05:00:00Z');   // 12:00 in Bangkok
   ok('"when": today / yesterday / n days ago, in your time zone', kws.when('2026-12-04T02:12:00Z', N, 'Asia/Bangkok') === 'today 09:12' && kws.when('2026-12-03T11:40:00Z', N, 'Asia/Bangkok') === 'yesterday 18:40' && kws.when('2026-12-01T05:00:00Z', N, 'Asia/Bangkok') === '3 days ago' && kws.when(null, N) === 'date unknown'); }
+
+// ---- 1.31.2: links survive long lists; pages, replies/day, growth, going hot ----
+{ const longList = Array.from({ length: 40 }, (_, i) => ({ ...R(600 + i, `Casino SEO service with a very long sales title number ${i} - guaranteed results, white hat, fast delivery & reports`, { rep: i, forum: 'SEO - Link building' }), seen: 0, since: null }));
+  const t = kws.formatList('casino', 'services', longList, { now, tz: 'Asia/Bangkok' });
+  const links = (t.match(/<a href="[^"]+">[^<]*<\/a>/g) || []).length;
+  ok('a long Services list stays under Telegram\'s limit, every link whole, and says how many more', t.length <= 4000 && links >= 10 && (t.match(/<a /g) || []).length === links && /…and \d+ more/.test(t), { len: t.length, links });
+  ok('...and only the ones that fitted count as shown', kws.fitCount(longList, { now }) === links); }
+{ const it = kws.applyMetrics([{ ...R(700, 'Casino thread', { rep: 45, h: 48 }) }, { ...R(701, 'Quiet thread', { rep: 2, h: 48 }) }, { ...R(702, 'Unknown', { rep: null }) }], {}, now);
+  ok('pages = replies / 20 (45 replies = 3 pages, 2 replies = 1 page, unknown = none)', it[0].pages === 3 && it[1].pages === 1 && it[2].pages === null);
+  ok('replies a day since it started (45 in 48 h = 23/day); 🔥 at 10+/day', it[0].perDay === 23 && it[0].hot === true && it[1].perDay === 1 && it[1].hot === false);
+  const line = kws.lineOf(it[0], { now, tz: 'Asia/Bangkok' });
+  ok('the line shows pages, per day and the 🔥', /^🔥 🆕 NEW <a/.test(line) && /45 replies · 3 pages · 23\/day/.test(line), line); }
+{ let snap = kws.updateSnap({}, [{ threadId: '800', replyCount: 10 }], now - 8 * H);
+  const g = kws.applyMetrics([{ ...R(800, 'Old service thread', { rep: 30, h: 24 * 20 }) }], snap, now);
+  ok('growth since the last look: +20 in 8 h, and that makes it 🔥 going hot even though it is old', g[0].grew && g[0].grew.d === 20 && g[0].grew.h === 8 && g[0].hot === true && /\+20 in 8 h/.test(kws.lineOf(g[0], { now })), g[0]);
+  const snap2 = kws.updateSnap(snap, [{ threadId: '800', replyCount: 30 }], now);
+  const snap3 = kws.updateSnap(snap2, [{ threadId: '800', replyCount: 31 }], now + 10 * 60000);
+  ok('a search 10 min later keeps the older snapshot (growth always spans an hour or more)', snap3['800'].r === 30 && snap3['800'].at === now);
+  ok('no growth shown on the first look', kws.applyMetrics([{ ...R(801, 'x', { rep: 3 }) }], {}, now)[0].grew === null); }
+{ const g = kws.groupsOf(kws.applyMetrics([{ ...R(900, 'Need casino SEO', { rep: 30, h: 24 }), seen: 0 }, { ...R(901, 'Casino question?', { rep: 1, h: 24 }), seen: 0 }], {}, now));
+  ok('a 🔥 Going hot button comes first when something is hot', g.hot.length === 1 && JSON.stringify(kws.summaryKeyboard(g).inline_keyboard[0][0]).includes('kw:hot')); }
 // ---- live run ----
 globalThis.__searchCalls = 0;
 globalThis.__searchPages = [

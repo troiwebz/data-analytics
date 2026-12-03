@@ -321,6 +321,7 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
   ok('1.31 plain "new" is the same as "new today", not a search', /New threads/.test(out1) && !/Searching BHW/.test(out1), out1);
   tg = []; await say('guide');
   ok('1.28.1 "guide" sends the code words and pins them', tg.some((m) => m.method === 'sendMessage' && /code words/.test(m.text || '')) && tg.some((m) => m.method === 'pinChatMessage'), tg.map((m) => m.method));
+  { const ms = tg.map((m) => m.method); ok('1.31.2 the old pins are removed first, so only the newest guide stays pinned', ms.indexOf('unpinAllChatMessages') >= 0 && ms.indexOf('unpinAllChatMessages') < ms.lastIndexOf('pinChatMessage'), ms); }
   tg = []; r = await bg.runRadar({ fast: true });
   const hourly = tg.filter((m) => m.method === 'sendMessage' && m.reply_markup).map((m) => m.text).join('\n');
   ok('the hourly batch never repeats what the new-thread watch already sent', !/account got limited|Casino traffic from push|casino offers for Bing/.test(hourly));

@@ -2202,7 +2202,9 @@ async function sendNewToday(cfg) {
   const muted = (rc.muted || []).length ? new RegExp((rc.muted || []).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'i') : null;
   const { [KW_SHOWN]: shown = {} } = await chrome.storage.local.get(KW_SHOWN);
   const skipForum = /hire a freelancer|want to buy|introduc|marketplace|for sale|selling|renting|seo - |packages|hosting|proxies|panels|freebies|giveaways/i;
-  const { groups, total } = kws.newGroups(rows, { now, shown, skipForum, skipTitle: [SELLER_TITLE, WELCOME_TITLE, ...(muted ? [muted] : [])] });
+  const { [KW_SNAP]: snap = {} } = await chrome.storage.local.get(KW_SNAP);
+  const { groups, total, items: newItems } = kws.newGroups(rows, { now, shown, snap, skipForum, skipTitle: [SELLER_TITLE, WELCOME_TITLE, ...(muted ? [muted] : [])] });
+  await chrome.storage.local.set({ [KW_SNAP]: kws.updateSnap(snap, newItems || [], now) });
   await chrome.storage.local.set({ [NEW_LAST]: { kw: 'New threads', at: now, groups }, ...(rows.length && !stopped ? { [NEW_CURSOR]: now } : {}) });
   const note = stopped ? (/blocked/i.test(stopped) ? `Stopped after ${pages} page(s): BHW showed its check - everything pauses and re-checks every 10 min` : `Stopped after ${pages} page(s): ${h(stopped)}`) : '';
   await telegram.sendCard(chat, kws.formatNewSummary(groups, { total, pages, sinceMs: since, tz: zoneOf(cfg), stopped: note }), kws.newKeyboard(groups));
@@ -3019,7 +3021,7 @@ async function radarSearch(keyword, n, cfg) { return kwRun(keyword, cfg); }   //
  * 20-35 s apart. Duplicates removed. A count summary with buttons goes to Telegram; the tapped group comes as a
  * list (kwTap). Inside the hourly request budget, never while BHW's check is up.
  */
-const KW_LAST = 'kwLast', KW_SHOWN = 'kwShown';
+const KW_LAST = 'kwLast', KW_SHOWN = 'kwShown', KW_SNAP = 'kwSnap';
 async function kwRun(keyword, cfg) {
   const chat = cfg.telegramChatId;
   const kw = String(keyword || '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -3050,8 +3052,10 @@ async function kwRun(keyword, cfg) {
   if (/signed out/.test(stopped)) { await telegram.say(chat, '🔎 This Chrome is signed out of BHW, so search is unavailable. Sign in to BHW on the server and send it again.'); return; }
   const { items, dupes } = kws.dedupe(rows);
   const { [KW_SHOWN]: shown = {} } = await chrome.storage.local.get(KW_SHOWN);
-  const marked = kws.markSeen(items, shown);
+  const { [KW_SNAP]: snap = {} } = await chrome.storage.local.get(KW_SNAP);
+  const marked = kws.applyMetrics(kws.markSeen(items, shown), snap);   // 1.31.2: pages, replies a day, growth since last look
   const g = kws.groupsOf(marked);
+  await chrome.storage.local.set({ [KW_SNAP]: kws.updateSnap(snap, items) });
   await chrome.storage.local.set({ [KW_LAST]: { kw, at: Date.now(), groups: g } });
   const online = await onlineLine(false).catch(() => '');
   let text = kws.formatSummary(kw, g, { total: items.length, dupes, pages, online });
@@ -3070,7 +3074,7 @@ async function kwTap(ev, cfg) {
   const { [KW_SHOWN]: shown = {} } = await chrome.storage.local.get(KW_SHOWN);
   const list = kws.order(kws.markSeen(last.groups[key], shown));   // marked again: a list tapped twice shows (1) the second time
   await telegram.sendCard(cfg.telegramChatId, kws.formatList(last.kw, key, list, { tz: zoneOf(cfg), label: isNew ? kws.TOPIC_LABELS[key] : '' }), null);
-  await chrome.storage.local.set({ [KW_SHOWN]: kws.remember(shown, list.slice(0, kws.KW_LIST_MAX)) });
+  await chrome.storage.local.set({ [KW_SHOWN]: kws.remember(shown, list.slice(0, kws.fitCount(list, { tz: zoneOf(cfg) }))) });   // only what actually fitted counts as shown
   return `${isNew ? kws.TOPIC_LABELS[key] : kws.LABELS[key]}: ${list.length}`;
 }
 export const __kwRunForTest = (kw, cfg) => { fastRuns = true; return kwRun(kw, cfg); };
@@ -4091,7 +4095,7 @@ export const GUIDE = [
   '',
   '<b>Daily</b>',
   '<b>new</b> (or <b>new today</b>) - BHW\'s newest threads (max 10 pages, stops at what you already got), last 24 h, counted by topic: Casino / PBN / SEO / Ads / Crypto. Tap a topic for its list. Every ~8 hours is plenty',
-  '<b>casino</b> / <b>pbn</b> / <b>peptides</b> / any word - BHW search for that word (newest, 3 pages). Counts first, then tap Buyers / Services / Questions / Low replies. Titles are links; 🆕 NEW or (n) = shown n times before, +k = new replies since. Max 5 an hour',
+  '<b>casino</b> / <b>pbn</b> / <b>peptides</b> / any word - BHW search for that word (newest, 3 pages). Counts first, then tap Buyers / Services / Questions / Low replies. Titles are links; 🆕 NEW or (n) = shown n times before, +k = new replies since; pages, replies a day, +k in h since the last look; 🔥 = going hot (10+ a day). Max 5 an hour',
   '',
   '<b>HAF and Want to Buy</b> (these run on their own)',
   '<b>haf</b> / <b>haf 24</b> - HAF threads with no DM and no reply yet',
@@ -4119,10 +4123,10 @@ async function pinGuide(cfg) {
   return !!id;
 }
 async function guideOnce() {
-  const { guidePinned1311 } = await chrome.storage.local.get('guidePinned131');
-  if (guidePinned1311) return;
+  const { guidePinned1312 } = await chrome.storage.local.get('guidePinned131');
+  if (guidePinned1312) return;
   const cfg = await getConfig();
-  if (await pinGuide(cfg)) await chrome.storage.local.set({ guidePinned1311: Date.now() });
+  if (await pinGuide(cfg)) await chrome.storage.local.set({ guidePinned1312: Date.now() });
 }
 
 const HELP = [

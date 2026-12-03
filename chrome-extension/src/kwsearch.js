@@ -71,23 +71,56 @@ export function markSeen(items, shown = {}) {
   });
 }
 
+// ---- 1.31.2: pages, heat (A) and growth since the last look (B) - from numbers already read, no extra BHW pages ----
+export const POSTS_PER_PAGE = 20;
+export const HOT_PER_DAY = 10;       // 🔥 = 10+ replies a day (with at least 5 replies), or growing that fast since the last look
+export const SNAP_DAYS = 7;
+/** Each item gets pages, perDay, grew {d, h} (vs the last snapshot at least an hour old) and hot. */
+export function applyMetrics(items, snap = {}, now = Date.now()) {
+  return items.map((it) => {
+    const rc = it.replyCount;
+    const t0 = new Date(it.at || 0).getTime();
+    const pages = rc == null ? null : Math.max(1, Math.ceil((rc + 1) / POSTS_PER_PAGE));
+    const ageH = t0 > 0 ? Math.max(1, (now - t0) / 3600000) : null;
+    const perDay = rc == null || ageH == null ? null : Math.round((rc * 24) / ageH);
+    const s0 = snap[it.threadId];
+    let grew = null;
+    if (s0 && rc != null && s0.r != null && now - s0.at >= 3600000) grew = { d: Math.max(0, rc - s0.r), h: Math.max(1, Math.round((now - s0.at) / 3600000)) };
+    const growPerDay = grew ? (grew.d * 24) / grew.h : 0;
+    const hot = (perDay != null && perDay >= HOT_PER_DAY && rc >= 5) || (grew && grew.d >= 3 && growPerDay >= HOT_PER_DAY);
+    return { ...it, pages, perDay, grew, hot: !!hot };
+  });
+}
+/** Save the reply counts read now. A snapshot younger than an hour is kept, so "+k in h" always spans at least an hour. */
+export function updateSnap(snap = {}, items = [], now = Date.now()) {
+  const keep = Object.fromEntries(Object.entries(snap).filter(([, v]) => v && now - (v.at || 0) < SNAP_DAYS * 86400000));
+  for (const it of items) {
+    if (it.replyCount == null) continue;
+    const was = keep[it.threadId];
+    if (was && now - was.at < 3600000) continue;
+    keep[it.threadId] = { r: it.replyCount, at: now };
+  }
+  return keep;
+}
+
 const newestFirst = (a, b) => new Date(b.at || 0) - new Date(a.at || 0);
 /** NEW first (newest first), then the ones shown before (newest first). */
 export const order = (items) => [...items.filter((i) => !i.seen).sort(newestFirst), ...items.filter((i) => i.seen).sort(newestFirst)];
 
 /** The groups behind the buttons. */
 export function groupsOf(items) {
-  const g = { buyers: [], services: [], questions: [], low: [] };
+  const g = { hot: [], buyers: [], services: [], questions: [], low: [] };
   for (const it of items) {
     g[kindOf(it)].push(it);
+    if (it.hot) g.hot.push(it);
     if (it.replyCount != null && it.replyCount <= KW_LOW_REPLIES && kindOf(it) !== 'services') g.low.push(it);
   }
   for (const k of Object.keys(g)) g[k] = order(g[k]);
   return g;
 }
 
-export const LABELS = { buyers: 'Buyers', services: 'Services', questions: 'Questions', low: `Low replies 0-${KW_LOW_REPLIES}` };
-export const DESCR = { buyers: 'want to hire / need', services: 'selling', questions: 'questions / discussions', low: 'buyers + questions with 0-5 replies' };
+export const LABELS = { hot: '🔥 Going hot', buyers: 'Buyers', services: 'Services', questions: 'Questions', low: `Low replies 0-${KW_LOW_REPLIES}` };
+export const DESCR = { hot: '10+ replies a day, or growing that fast', buyers: 'want to hire / need', services: 'selling', questions: 'questions / discussions', low: 'buyers + questions with 0-5 replies' };
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const split = (list) => { const n = list.filter((i) => !i.seen).length; return `${n} NEW, ${list.length - n} seen before`; };
@@ -106,6 +139,7 @@ export function formatSummary(kw, g, { total, dupes = 0, pages = 0, online = '' 
     const lo = known.filter((i) => i.replyCount <= 5).length, mid = known.filter((i) => i.replyCount > 5 && i.replyCount <= 20).length, hi = known.filter((i) => i.replyCount > 20).length;
     lines.push(`Replies: 0-5 on ${lo} · 6-20 on ${mid} · 20+ on ${hi}${known.length < all.length ? ` · unknown on ${all.length - known.length}` : ''}`);
   }
+  if (g.hot && g.hot.length) lines.push(`🔥 Going hot: <b>${g.hot.length}</b> (${DESCR.hot})`);
   lines.push('', '<b>What do you want?</b> Tap a button.');
   return lines.join('\n');
 }
@@ -123,19 +157,33 @@ export function when(iso, now = Date.now(), tz) {
 }
 
 /** The list for one button: title = link, posted, replies, NEW / (n) + since. */
+export const LIST_CHARS = 3700;     // Telegram cuts at 4096 - a cut inside a link used to drop EVERY link (1.31.2)
+export function lineOf(i, { now = Date.now(), tz } = {}) {
+  const tag = i.seen ? `(${i.seen})` : '🆕 NEW';
+  const rep = i.replyCount == null ? 'replies ?' : `${i.replyCount} repl${i.replyCount === 1 ? 'y' : 'ies'}`;
+  const since = i.seen && i.since != null ? ` (+${i.since} since)` : '';
+  const pg = i.pages ? ` · ${i.pages} page${i.pages === 1 ? '' : 's'}` : '';
+  const rate = i.perDay != null && i.replyCount ? ` · ${i.perDay}/day` : '';
+  const grew = i.grew ? ` · +${i.grew.d} in ${i.grew.h} h` : '';
+  const title = String(i.title || '').length > 90 ? `${String(i.title).slice(0, 88)}…` : i.title;
+  return `${i.hot ? '🔥 ' : ''}${tag} <a href="${esc(i.url)}">${esc(title)}</a>\n      ${when(i.at, now, tz)} · ${rep}${since}${pg}${rate}${grew}${i.forum ? ` · ${esc(i.forum)}` : ''}`;
+}
 export function formatList(kw, key, list, { now = Date.now(), tz, label } = {}) {
-  const shown = list.slice(0, KW_LIST_MAX);
   const head = `${label ? '🆕' : '🔎'} <b>${esc(kw)}</b> - ${label || LABELS[key]} (${list.length}: ${split(list)}), NEW first`;
   if (!list.length) return `${head}\n\nNone in this search.`;
-  const rows = shown.map((i) => {
-    const tag = i.seen ? `(${i.seen})` : '🆕 NEW';
-    const rep = i.replyCount == null ? 'replies ?' : `${i.replyCount} repl${i.replyCount === 1 ? 'y' : 'ies'}`;
-    const since = i.seen && i.since != null ? ` (+${i.since} since)` : '';
-    return `${tag} <a href="${esc(i.url)}">${esc(i.title)}</a>\n      ${when(i.at, now, tz)} · ${rep}${since}${i.forum ? ` · ${esc(i.forum)}` : ''}`;
-  });
-  const more = list.length > shown.length ? `\n\n…and ${list.length - shown.length} more (oldest). Search again later to see them as NEW/seen.` : '';
+  const rows = [];
+  let len = head.length + 120;
+  for (const i of list.slice(0, KW_LIST_MAX)) {
+    const r = lineOf(i, { now, tz });
+    if (rows.length && len + r.length + 2 > LIST_CHARS) break;
+    rows.push(r); len += r.length + 2;
+  }
+  const left = list.length - rows.length;
+  const more = left > 0 ? `\n\n…and ${left} more (older). Tap the button again after you've read these, or search again later.` : '';
   return `${head}\n\n${rows.join('\n\n')}${more}`;
 }
+/** How many of a list fit in one message (what is remembered as shown). */
+export function fitCount(list, opts = {}) { const t = formatList('x', 'buyers', list, opts); return (t.match(/<a href=/g) || []).length; }
 
 /** After a list is sent: each thread's count goes up once, and its reply count is remembered for "+k since". */
 export function remember(shown, items, now = Date.now()) {
@@ -150,7 +198,7 @@ export function remember(shown, items, now = Date.now()) {
 /** The buttons under the summary (only groups that have something). */
 export function summaryKeyboard(g) {
   const btn = (k) => ({ text: `${LABELS[k]} (${g[k].length})`, callback_data: `kw:${k}` });
-  const keys = ['buyers', 'services', 'questions', 'low'].filter((k) => g[k].length);
+  const keys = ['hot', 'buyers', 'services', 'questions', 'low'].filter((k) => g[k] && g[k].length);
   const rows = [];
   for (let i = 0; i < keys.length; i += 2) rows.push(keys.slice(i, i + 2).map(btn));
   return rows.length ? { inline_keyboard: rows } : null;
@@ -167,22 +215,22 @@ export const TOPICS = [
   ['ads', 'Ads / PPC', /\b(ppc|google ads|adwords|facebook ads|fb ads|meta ads|tiktok ads|bing ads|media buy\w*|ad accounts?|cpa|cpm|cpc|native ads|push (traffic|ads)|pops? traffic|ads?)\b/i],
   ['crypto', 'Crypto', /\b(crypto\w*|bitcoin|btc|eth(ereum)?|usdt|defi|nfts?|memecoins?|airdrops?|web3|solana)\b/i]
 ];
-export const TOPIC_LABELS = Object.fromEntries([...TOPICS.map(([k, l]) => [k, l]), ['other', 'Other'], ['all', 'All with a topic']]);
+export const TOPIC_LABELS = Object.fromEntries([['hot', '🔥 Going hot'], ...TOPICS.map(([k, l]) => [k, l]), ['other', 'Other'], ['all', 'All with a topic']]);
 export const topicOf = (title) => (TOPICS.find(([, , rx]) => rx.test(String(title || ''))) || ['other'])[0];
 
 /** Listing rows -> { groups, total, kept } : started in the window, no sellers / hellos / boards already watched, no duplicates. */
-export function newGroups(rows, { now = Date.now(), skipForum, skipTitle, shown = {}, windowH = NEW_WINDOW_H } = {}) {
+export function newGroups(rows, { now = Date.now(), skipForum, skipTitle, shown = {}, snap = {}, windowH = NEW_WINDOW_H } = {}) {
   const since = now - windowH * 3600000;
   const fresh = (rows || []).filter((r) => r && r.threadId && r.title && !r.sticky)
     .filter((r) => new Date(r.startedAt || 0).getTime() >= since)
     .filter((r) => !(skipForum && skipForum.test(String(r.forum || ''))) && !(skipTitle && skipTitle.some((rx) => rx.test(String(r.title || '')))))
     .map((r) => ({ threadId: String(r.threadId), url: r.url, title: r.title, author: r.author || '', forum: r.forum || '', at: r.startedAt, replyCount: r.replyCount ?? null, kind: 'thread' }));
   const { items, dupes } = dedupe(fresh);
-  const marked = markSeen(items, shown);
-  const g = Object.fromEntries([...TOPICS.map(([k]) => [k, []]), ['other', []], ['all', []]]);
-  for (const it of marked) { const k = topicOf(it.title); g[k].push(it); if (k !== 'other') g.all.push(it); }
+  const marked = applyMetrics(markSeen(items, shown), snap, now);
+  const g = Object.fromEntries([['hot', []], ...TOPICS.map(([k]) => [k, []]), ['other', []], ['all', []]]);
+  for (const it of marked) { const k = topicOf(it.title); g[k].push(it); if (k !== 'other') g.all.push(it); if (it.hot) g.hot.push(it); }
   for (const k of Object.keys(g)) g[k] = order(g[k]);
-  return { groups: g, total: items.length, dupes };
+  return { groups: g, total: items.length, dupes, items: marked };
 }
 
 export function formatNewSummary(g, { total, pages, sinceMs, tz, stopped = '' } = {}) {
@@ -191,13 +239,14 @@ export function formatNewSummary(g, { total, pages, sinceMs, tz, stopped = '' } 
   if (!total) { lines.push('Nothing new with a topic right now.'); return lines.join('\n'); }
   lines.push(`<b>${total}</b> new threads · <b>${g.all.length}</b> with a topic (${g.all.filter((i) => !i.seen).length} NEW to you)`);
   lines.push('Sellers, hellos and HAF / WTB (already watched) left out.');
+  if (g.hot && g.hot.length) lines.push(`🔥 Going hot: <b>${g.hot.length}</b> (10+ replies a day, or growing that fast)`);
   if (stopped) lines.push(`⚠️ ${stopped}`);
   lines.push('', '<b>Pick a topic:</b>');
   return lines.join('\n');
 }
 
 export function newKeyboard(g) {
-  const keys = [...TOPICS.map(([k]) => k), 'other', 'all'].filter((k) => g[k] && g[k].length);
+  const keys = ['hot', ...TOPICS.map(([k]) => k), 'other', 'all'].filter((k) => g[k] && g[k].length);
   const btn = (k) => ({ text: `${TOPIC_LABELS[k]} (${g[k].length})`, callback_data: `nw:${k}` });
   const rows = [];
   for (let i = 0; i < keys.length; i += 2) rows.push(keys.slice(i, i + 2).map(btn));
