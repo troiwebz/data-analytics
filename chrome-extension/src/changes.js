@@ -1,6 +1,7 @@
 // 1.31.3: one line per version - sent to Telegram after an update lands ("✅ updated 1.31.2 -> 1.31.3").
 // Add the new version's line here with every release.
 export const CHANGES = {
+  '1.32.3': 'Links are back in every list (the new "<1/day" broke them).',
   '1.32.2': 'Search looks in thread titles, so every result has its reply count (no more "replies ?"); <1/day instead of 0/day.',
   '1.32.1': 'The code words are sent and pinned only when their text changes (they were re-sent on every restart).',
   '1.32.0': '"keywords": 10 niche categories + Buyer phrases, tap a category for its 10 keywords, tap a keyword to search it.',

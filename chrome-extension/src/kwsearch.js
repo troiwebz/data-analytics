@@ -163,7 +163,7 @@ export function lineOf(i, { now = Date.now(), tz } = {}) {
   const rep = i.replyCount == null ? 'replies ?' : `${i.replyCount} repl${i.replyCount === 1 ? 'y' : 'ies'}`;
   const since = i.seen && i.since != null ? ` (+${i.since} since)` : '';
   const pg = i.pages ? ` · ${i.pages} page${i.pages === 1 ? '' : 's'}` : '';
-  const rate = i.perDay != null && i.replyCount ? ` · ${i.perDay < 1 ? '<1' : i.perDay}/day` : '';
+  const rate = i.perDay != null && i.replyCount ? ` · ${i.perDay < 1 ? '&lt;1' : i.perDay}/day` : '';
   const grew = i.grew ? ` · +${i.grew.d} in ${i.grew.h} h` : '';
   const title = String(i.title || '').length > 90 ? `${String(i.title).slice(0, 88)}…` : i.title;
   return `${i.hot ? '🔥 ' : ''}${tag} <a href="${esc(i.url)}">${esc(title)}</a>\n      ${when(i.at, now, tz)} · ${rep}${since}${pg}${rate}${grew}${i.forum ? ` · ${esc(i.forum)}` : ''}`;

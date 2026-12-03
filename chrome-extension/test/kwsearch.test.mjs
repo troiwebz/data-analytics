@@ -109,7 +109,17 @@ ok('each list send adds 1 to the count and stores the reply count', sh['40'].n =
   ok('1.32: a keyword button maps back to its word', K.wordOf('pbn.4') === 'niche edits' && K.wordOf('buyer.0') === 'looking for' && K.wordOf('x.1') === ''); }
 
 { const it = kws.applyMetrics([{ ...R(950, 'Slow thread', { rep: 4, h: 24 * 20 }) }], {}, now)[0];
-  ok('1.32.2: a slow thread shows <1/day, never 0/day', /4 replies · 1 page · <1\/day/.test(kws.lineOf(it, { now })), kws.lineOf(it, { now })); }
+  ok('1.32.2: a slow thread shows <1/day (as &lt;1 so Telegram keeps the links), never 0/day', /4 replies · 1 page · &lt;1\/day/.test(kws.lineOf(it, { now })), kws.lineOf(it, { now })); }
+// 1.32.3: Telegram HTML guard - only <a href="...">, </a>, <b>, </b> may appear; any other "<" makes Telegram drop ALL formatting (the links).
+const htmlOk = (t) => { const bad = String(t).match(/<(?!a href="[^"<>]*">|\/a>|b>|\/b>)/g); return !bad; };
+{ const mixed = kws.applyMetrics([{ ...R(960, 'Slow <b>bold</b> & "quoted" thread ⭕✅', { rep: 4, h: 24 * 20 }), seen: 1, since: 0 }, { ...R(961, 'Hot one 🔥', { rep: 90, h: 24 }), seen: 0 }, { ...R(962, 'Unknown', { rep: null }), seen: 0 }], { 960: { r: 1, at: now - 9 * H } }, now);
+  const t1 = kws.formatList('x < y & z', 'services', mixed, { now, tz: 'Asia/Bangkok' });
+  const g = kws.groupsOf(mixed);
+  const t2 = kws.formatSummary('x < y & z', g, { total: 3, dupes: 1, pages: 2, online: '' });
+  const ng = kws.newGroups([], { now }).groups;
+  const t3 = kws.formatNewSummary(ng, { total: 0, pages: 1, sinceMs: now - 24 * H, tz: 'Asia/Bangkok', stopped: 'x' });
+  const t4 = kws.formatList('New threads', 'casino', mixed, { now, label: 'Casino / gambling' });
+  ok('1.32.3: every list / summary is valid Telegram HTML (no stray "<"), so links always survive', [t1, t2, t3, t4].every(htmlOk), [t1, t2, t3, t4].filter((t) => !htmlOk(t)).map((t) => t.match(/<(?!a href="[^"<>]*">|\/a>|b>|\/b>).{0,20}/g))); }
 // ---- live run ----
 globalThis.__searchCalls = 0;
 globalThis.__searchPages = [
