@@ -515,6 +515,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => alive(async () => {
     if (alarm.name === TAP_ALARM) await pollTaps();
     if (alarm.name === UPDATE_ALARM) {          // the minute tick doubles as the night/auto runner
       await hafQuickTick().catch((e) => log(`quick HAF check: ${e.message}`, 'error'));
+      await wtbTick().catch((e) => log(`Want to Buy check: ${e.message}`, 'error'));
       await runNightQueue().catch((e) => log(`night mode: ${e.message}`, 'error'));
       await runAutoQueue().catch((e) => log(`auto mode: ${e.message}`, 'error'));
       await nightSummary().catch(() => {});
@@ -540,7 +541,10 @@ chrome.alarms.onAlarm.addListener(async (alarm) => alive(async () => {
     if (alarm.name === UPDATE_ALARM) await checkForUpdate();
     // The hourly alarm stays as a backstop: polling can be switched off, or a
     // cycle can fail, and the list should still be reconciled eventually.
-    if (alarm.name === PM_ALARM) await syncSentPms().catch((e) => log(`PM check: ${e.message}`, 'error'));
+    if (alarm.name === PM_ALARM) {   // 1.29.2: not when the full check read the list in the last 50 min
+      const { pmCheckedAt = 0 } = await chrome.storage.local.get('pmCheckedAt');
+      if (Date.now() - pmCheckedAt > 50 * 60000) { await chrome.storage.local.set({ pmCheckedAt: Date.now() }); await syncSentPms().catch((e) => log(`PM check: ${e.message}`, 'error')); }
+    }
     if (alarm.name === BUMP_ALARM) await checkServiceBumps().catch((e) => log(`bump check: ${e.message}`, 'error'));
   } catch (e) {
     await log(`${alarm.name}: ${e.message}`, 'error');
@@ -931,7 +935,9 @@ export async function runCheck() {
   // it. A forum that will not load says nothing about your message list, and
   // the list is what keeps the table honest about what has already been sent.
   let r, failed;
-  try { r = await pollFeed(); }
+  // 1.29.2: the quick check already reads HAF every 3 min - reading it again here was a second page load for nothing.
+  const quickOn = cfgS.hafQuick !== false && cfgS.readMode !== 'feeds';
+  try { r = quickOn ? { skipped: 'quick check reads HAF' } : await pollFeed(); }
   catch (e) { failed = e.message; await log(`feed check: ${e.message}`, 'error'); }
 
   // The watched forums and the site-wide feed, after HAF so HAF keeps its own.
@@ -2106,8 +2112,8 @@ export const __collectNewForTest = collectNew;
 
 /** 1.28: "new today" - 1 fresh page, then everything saved today, ranked. */
 async function sendNewToday(cfg) {
-  await telegram.say(cfg.telegramChatId, '🆕 Reading BHW\'s newest threads, then today\'s saved list…');
-  const r = await collectNew({ force: true, pages: 1 });
+  await telegram.say(cfg.telegramChatId, '🆕 Reading BHW\'s 2 newest pages of threads…');
+  const r = await collectNew({ force: true, pages: 2 });
   const rc = await getRadarCfg();
   const { [NEW_DAY_KEY]: store = {} } = await chrome.storage.local.get(NEW_DAY_KEY);
   const tz = zoneOf(cfg);
@@ -2123,7 +2129,7 @@ export async function radarNewTick({ force = false } = {}) {
   if (await hafBusy()) return { skipped: 'haf' };
   const rc = await getRadarCfg();
   // 1.28: quiet by default - read one What's-new page every 15 minutes and keep it for "new today". Nothing is sent.
-  if (!force && rc.newQuiet !== false) return await collectNew();
+  if (!force && rc.newQuiet !== false) return { skipped: 'on request only' };   // 1.29.2: "new today" reads when you ask
   if (rc.newWatch === false && !force) return { skipped: 'off' };
   let st = await getRadar();
   const every = Math.max(5, Number(rc.newEvery) || 10) * 60000;
@@ -2350,6 +2356,33 @@ async function wtbHandOff(cfg, ids) {
   await chrome.storage.local.set({ [HUNT_KEY]: { ...(await huntState()), wtbDay: day, wtbDone: done } });
   await log(`Want to Buy: ${leads.length} buyer thread(s) handed to HAF (screen, draft, auto mode) - ${Object.keys(done).length} of ${cap} today`);
   return { handed: leads.length };
+}
+
+/**
+ * 1.29.2: Want to Buy has its own light read - page 1 of the board every 10-14 min by day, every 30 min at night,
+ * never while HAF is reading or BHW's check is up. New buyers go down HAF's path (wtbHandOff) as before.
+ */
+export const WTB_URL = 'https://www.blackhatworld.com/forums/want-to-buy.92/';
+export async function wtbTick({ force = false } = {}) {
+  const cfg = await getConfig();
+  if (!cfg.enabled || cfg.wtbOn === false) return { skipped: 'off' };
+  if (!force && cfg.sleepEnabled && night.inWindow(cfg, cfg.sleepStart, cfg.sleepEnd)) return { skipped: 'asleep' };
+  if (await hafBusy()) return { skipped: 'haf' };
+  if (await walled() || await radarPaused()) return { skipped: 'wall' };
+  const { wtbNextAt = 0, lastPollAt = 0 } = await chrome.storage.local.get(['wtbNextAt', 'lastPollAt']);
+  if (!force && Date.now() < wtbNextAt) return { skipped: 'not due' };
+  if (!force && Date.now() - lastPollAt < 45000) return { skipped: 'HAF just read' };   // never two BHW pages back to back
+  const quiet = !!(cfg.quietStart && cfg.quietEnd && night.inWindow(cfg, cfg.quietStart, cfg.quietEnd));
+  await chrome.storage.local.set({ wtbNextAt: Date.now() + (quiet ? 30 : 10 + Math.floor(Math.random() * 5)) * 60000 });
+  let page;
+  try { page = await readInTab(WTB_URL, extractRadarListing); }
+  catch (e) { if (/blocked/i.test(e.message)) await wall(e.message); return { error: e.message }; }
+  const rows = (page.rows || []).map((r) => ({ ...r, forum: r.forum || 'Want to Buy', forumNode: r.forumNode || '92' }));
+  const merged = hunt.mergeRows(await huntPool(), rows, { now: Date.now(), focus: huntFocus(cfg), source: 'wtb' });
+  await chrome.storage.local.set({ [HUNT_POOL_KEY]: merged.pool, wtbReadAt: Date.now() });
+  const r = await wtbHandOff(cfg, merged.fresh).catch((e) => ({ error: e.message }));
+  if (r && r.handed) await announceNew(await getConfig()).catch(() => {});
+  return { ok: true, rows: rows.length, fresh: merged.fresh.length, ...(r || {}) };
 }
 
 async function huntTelegramOk(cfg) { return !!cfg.telegramChatId && (await telegram.hasToken().catch(() => false)); }
@@ -4567,7 +4600,7 @@ export async function hafQuickTick({ force = false, wait = true } = {}) {
   // hour after BHW showed a wall. Never an even interval.
   const quiet = !!(cfg.quietStart && cfg.quietEnd && night.inWindow(cfg, cfg.quietStart, cfg.quietEnd));
   const slow = quiet || Date.now() < hafSlowUntil;
-  const every = (slow ? Math.max(180, Number(cfg.hafSlowSeconds) || 300) : Math.max(60, Number(cfg.hafQuickSeconds) || 90)) * 1000;
+  const every = (slow ? Math.max(480, Number(cfg.hafSlowSeconds) || 480) : Math.max(180, Number(cfg.hafQuickSeconds) || 180)) * 1000;
   if (!force && Date.now() - lastPollAt < every - 5000) return { skipped: 'not due', slow };
   if (!force && wait) await new Promise((r) => setTimeout(r, Math.random() * 20000));
   const r = await pollFeed().catch((e) => ({ error: e.message }));

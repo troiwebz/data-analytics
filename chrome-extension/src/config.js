@@ -128,15 +128,15 @@ export const DEFAULT_CONFIG = {
   sleepEnd: '07:00',
   threadReadGapSeconds: 8,     // tabs mode: average gap between two thread reads
   whatsNewPages: 1,            // tabs mode: pages of What's new per check (1 is plenty at 5 min)
-  pmCheckMinutes: 15,          // how often your BHW message list is read
+  pmCheckMinutes: 60,          // how often your BHW message list is read
   indexDays: 7,                // how long the search index remembers a thread
   // 1.26: page 1 of Hire a Freelancer about every minute, on its own, so a new thread reaches you while it still has
   // 0-4 replies; a loud alert with the public reply ready, and the reply typed into a background tab (not sent).
-  hafQuick: true, hafQuickSeconds: 90, firstFiveAlert: true, firstFiveStage: true, firstFiveMaxReplies: 4,
+  hafQuick: true, hafQuickSeconds: 180, firstFiveAlert: true, firstFiveStage: true, firstFiveMaxReplies: 4,
   // 1.26.2: one server IP must read like a person. Slow pace (seconds) at night and for an hour after a BHW wall;
   // the watched "Other sources" boards are not read by the automatic check (the dashboard button still reads them).
-  hafSlowSeconds: 300, quietStart: '01:00', quietEnd: '07:00', otherSourcesOn: false,
-  pollMinutes: 6,              // how often to check (tabs mode: one What's-new page per check)
+  hafSlowSeconds: 480, quietStart: '01:00', quietEnd: '07:00', otherSourcesOn: false,
+  pollMinutes: 15,              // how often to check (tabs mode: one What's-new page per check)
   jitterSeconds: 150,          // plus 0-150 s at random, so checks are never on the clock
   approvalPollMinutes: 1,      // how often to ask Apps Script for approvals
   backfillHours: 48,           // first run: record threads this recent into the Sheet (no Telegram)
@@ -769,7 +769,7 @@ Thanks!!`
   }
 };
 
-export const CONFIG_VERSION = 38;
+export const CONFIG_VERSION = 39;
 
 /**
  * Upgrade settings saved by an older version of the extension without
@@ -952,6 +952,15 @@ export async function migrateConfig() {
     const shippedPhrases = Array.isArray(next.autoSkipPhrases) && next.autoSkipPhrases.some((p) => String(p).startsWith('pay(?:ment|ing)?s? (?:will be'));
     if (!Array.isArray(next.autoSkipPhrases) || shippedPhrases) next.autoSkipPhrases = DEFAULT_CONFIG.autoSkipPhrases.slice();
     if (!next.screenRules || String(next.screenRules).startsWith('Say no when: the buyer will pay only after')) next.screenRules = DEFAULT_CONFIG.screenRules;
+  }
+  if (v < 39) {
+    // 1.29.2: BHW kept showing its check - read much less. HAF every 3 min (8 at night / after a check), the full
+    // check every 15, the message list hourly. WTB has its own light read; nothing else reads in the background.
+    next.hafQuickSeconds = Math.max(180, Number(next.hafQuickSeconds) || 0);
+    next.hafSlowSeconds = Math.max(480, Number(next.hafSlowSeconds) || 0);
+    next.pollMinutes = Math.max(15, Number(next.pollMinutes) || 0);
+    next.pmCheckMinutes = Math.max(60, Number(next.pmCheckMinutes) || 0);
+    next.otherSourcesOn = false; next.huntAuto = false;
   }
   if (v < 38) {
     // 1.27.0: the SEO buyer hunter reads one what's-new list; Want to Buy buyers go down HAF's path.

@@ -304,11 +304,9 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
   globalThis.__newRows = [...globalThis.__newRows, NR(7005, 'Fresh: casino offers for Bing ads?', { forum: 'Black Hat SEO', node: 2 })];
   tg = []; r = await bg.radarNewTick({ force: true });
   ok('a thread that appears later comes through, alone', r.sent === 1 && /casino offers for Bing/.test(tg[0].text) && !/account got limited/.test(tg[0].text));
-  // 1.28: on its own the tick only collects quietly - no message - every 15 minutes.
-  tg = []; r = await bg.radarNewTick();
-  ok('1.28 quiet: the tick on its own reads but sends nothing', r.ok === true && !tg.some((m) => m.method === 'sendMessage') && Object.keys(bags.local.newDay || {}).length > 0, r);
-  r = await bg.radarNewTick();
-  ok('1.28 quiet: not due again inside 15 minutes', r.skipped === 'not due', r);
+  // 1.29.2: on its own the tick reads nothing at all - "new today" reads when you ask.
+  tg = []; opened.length = 0; r = await bg.radarNewTick();
+  ok('1.29.2 quiet: the tick on its own reads nothing and sends nothing', r.skipped === 'on request only' && !opened.length && !tg.some((m) => m.method === 'sendMessage'), r);
   bags.local.radarCfg = { ...bags.local.radarCfg, newQuiet: false };
   r = await bg.radarNewTick();
   ok('"new threads on" style: not due again inside 10 minutes', r.skipped === 'not due');
