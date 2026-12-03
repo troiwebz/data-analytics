@@ -550,11 +550,8 @@ chrome.alarms.onAlarm.addListener(async (alarm) => alive(async () => {
       await runNightQueue().catch((e) => log(`night mode: ${e.message}`, 'error'));
       await runAutoQueue().catch((e) => log(`auto mode: ${e.message}`, 'error'));
       await nightSummary().catch(() => {});
-      await familiesTick().catch((e) => log(`Reply Radar families: ${e.message}`, 'error'));
-      await blocksTick().catch((e) => log(`Reply Radar blocks: ${e.message}`, 'error'));
-      await radarNewTick().catch((e) => log(`Reply Radar new threads: ${e.message}`, 'error'));
-      await watchTick().catch((e) => log(`Reply Radar alerts: ${e.message}`, 'error'));
-      await pulseTick().catch((e) => log(`BHW traffic: ${e.message}`, 'error'));
+      // 1.32.4: only HAF and Want to Buy read BHW in the background. The old Radar families / blocks / alerts / new-thread
+      // watch and the 30-minute online-count page are no longer run here - each was BHW pages you never asked for.
       await huntTick().catch((e) => log(`Hunt: ${e.message}`, 'error'));
       await mobileTick().catch((e) => log(`phone dashboard: ${e.message}`, 'error'));
     }
@@ -1487,7 +1484,7 @@ export async function checkServiceBumps() {
   // sample is only useful if it keeps arriving on a schedule, not only when
   // there happens to be a thread to bump. Never fails the check: a missed
   // reading is one lost data point, not a broken poll.
-  const counts = (await walled()) ? null : await traffic.fetchOnlineCounts();   // 1.29.3: not while BHW's check is up
+  const counts = null;   // 1.32.4: no background read of BHW's online page (a bare request, the kind Cloudflare flags) - the manual window decides
   if (counts) await addTrafficSample(counts);
   const learned = traffic.isHighTrafficNow(await getTrafficSamples(), cfg);
   // Once there is enough real data, use it; until then, the manually
@@ -3538,27 +3535,30 @@ async function takeAsk(ev, cfg) {
   if (rc.ask === false && !forced) return false;
   const text = (forced ? forced[1] : raw).trim();
   if (/^more\s*[.!]?$/i.test(text)) {            // one word, so it must be checked before the length rule below
-    const { askLast } = await getRadar();
-    if (!askLast && !forced) return false;
-    await askMore(cfg); return true;
+    if (!forced) return false;
+    await telegram.say(chat, '🔎 Tap a button under your last search (Buyers, Services, Questions...) to see its threads.'); return true;
   }
   if (!forced) {
     if (raw.startsWith('/')) return false;
     const n = text.split(/\s+/).length;
-    if (n < 2 || n > 16) return false;                      // one word keeps the old index search; a long message is an answer to a card
+    if (n < 2 || n > 16) return false;                      // one word is a code word or a search; a long message is an answer to a card
   }
-  let st = await getRadar();
-  const { plan, note, cost } = await askPlan(text, rc, st);
-  if (!plan) { await telegram.say(chat, '🤖 I could not tell what to look for. Try: find PBN threads in the last 24 hours, or check what\'s new. Send "ask help" for more.'); return true; }
-  if (plan.kind === 'chat') { await telegram.say(chat, `🤖 ${plan.reply}`); return true; }
-  if (plan.kind === 'watch') { await watchCommand(plan, cfg); return true; }
+  // 1.32.4: the old question search is gone (2-4 s between BHW pages, outside the hourly limit, its own old-style cards).
+  // A sentence is read by simple rules and goes to the SAME search as a code word: "new ..." -> what's new,
+  // anything else -> one keyword search (20-35 s gaps, inside the 15 pages an hour). No Claude, no fast reads.
+  const plan = ruleAsk(text);
+  if (!plan) { await telegram.say(chat, '🔎 Send one word to search (for example: casino), "new" for the newest threads, or "keywords" for ideas.'); return true; }
+  if (plan.kind === 'chat') { await telegram.say(chat, '🔎 Send one word to search (for example: casino), "new" for the newest threads, or "keywords" for ideas.'); return true; }
   if (plan.kind === 'command') {
     const handled = (await radarCommand(plan.command, cfg).catch(() => false)) || (await pulseCommand(plan.command, cfg).catch(() => false));
-    if (!handled) await telegram.say(chat, `🤖 I could not run "${plan.command}".`);
+    if (!handled) await telegram.say(chat, `🔎 I could not run "${plan.command}".`);
     return true;
   }
-  if (cost) await log(`Reply Radar ask: plan cost $${cost.toFixed(4)}`);
-  await askRun(plan, text, cfg, { note });
+  if (plan.kind === 'watch') { await telegram.say(chat, '🔎 Background alerts are off so BHW sees fewer pages. Send the word itself to search it now.'); return true; }
+  if (plan.kind === 'new' && !(plan.terms || []).length) { await sendNewToday(cfg); return true; }
+  const word = String((plan.terms || [])[0] || '').trim().split(/\s+/).slice(0, 4).join(' ');
+  if (!word) { await sendNewToday(cfg); return true; }
+  await kwRun(word, cfg);
   return true;
 }
 

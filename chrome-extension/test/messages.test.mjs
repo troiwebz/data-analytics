@@ -169,13 +169,16 @@ ok('the rows and your username come back together',
   mod.setPageReader(null);
   err = ''; try { await mod.fetchConversations(); } catch (e) { err = e.message; }
   ok('with no tab reader set, a failed fetch is still an error, never an empty list', /returned 403/.test(err), err);
-  globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => html });
+  // 1.32.4: with a tab reader there is no bare fetch at all - the inbox is read as a real page, once.
+  let fetched = 0;
+  globalThis.fetch = async () => { fetched++; return { ok: true, status: 200, text: async () => html }; };
   tabbed.length = 0; mod.setPageReader(async (url) => { tabbed.push(url); return html; });
-  await mod.fetchConversations();
-  ok('a normal fetch never opens a tab', tabbed.length === 0);
+  g = await mod.fetchConversations();
+  ok('with a tab reader the inbox is one real page and never a bare fetch (the kind Cloudflare flags)', fetched === 0 && tabbed.length === 1 && g.rows.length === 4, { fetched, tabbed });
+  mod.setPageReader(null);
   globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => '' });
-  await mod.fetchConversations();
-  ok('an empty 200 page is an empty inbox, not a reason to open a tab (the taps suite caught this)', tabbed.length === 0);
+  g = await mod.fetchConversations();
+  ok('an empty 200 page (no tab reader) is an empty inbox, not an error', g.rows.length === 0);
   mod.setPageReader(null);
 }
 

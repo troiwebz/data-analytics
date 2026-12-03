@@ -548,146 +548,30 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
 }
 
 
-// --- 1.21.0: Ask mode - plain words to the bot ------------------------------------------------------------
+// --- 1.32.4: no old question search - a sentence goes to the new keyword search (slow, inside the hourly limit) ---
 {
-  const day = new Date().toLocaleDateString('en-CA');
-  delete bags.local.radar; bags.local.radarCfg = { on: true }; delete bags.local.ai; claude = []; tg = []; opened.length = 0; globalThis.__threadOpens = []; globalThis.__contributed = []; globalThis.__partFail = false;
-  threadPosts[9102] = [{ author: 'x', text: 'a' }, { author: 'BargainBed', text: 'my old reply' }];
-  globalThis.__askPlans = {
-    'find PBN related threads in the last 24 hours': { kind: 'search', terms: ['private blog network', 'pbn links'], hours: 24, limit: 8, say: 'Looking for PBN threads' },
-    'check what is new': { kind: 'new', terms: [], hours: 24, limit: 8, say: 'Checking what is new' },
-    'turn off new threads please': { kind: 'command', command: 'new threads off' },
-    'how many replies today?': { kind: 'chat', reply: 'You have posted 0 of 10 public replies today.' },
-    'delete everything': { kind: 'command', command: 'rm -rf' }
-  };
-  let out = await say('find PBN related threads in the last 24 hours');
-  const sent = tg.filter((m) => m.method === 'sendMessage');
-  const am = sent.find((m) => /^🤖 <b>private blog network \/ pbn links<\/b>/.test(m.text || ''));
-  ok('plain words become a search: a short "looking for" line first, then one message of threads', /Looking for PBN threads/.test(sent[0]?.text || '') && !!am, sent.map((m) => (m.text || '').slice(0, 60)));
-  ok('only the two planned terms are searched, signed in, one page each', opened.filter((u) => /search\/search\?keywords=/.test(u)).length === 2 && opened.filter((u) => /keywords=/.test(u)).every((u) => /newer_than\]=/.test(u)));
-  ok('titles are links, each thread has Open / I replied / Not relevant, and Claude\'s one-line reason shows', am && /<a href="https:\/\/www\.blackhatworld\.com\/seo\/[^"]+">[^<]+<\/a>/.test(am.text) && /Why \d+ fits\./.test(am.text) && (am.reply_markup?.inline_keyboard || []).some((row) => row.some((b) => /^rr:\d+$/.test(b.callback_data || ''))), am?.text?.slice(0, 300));
-  ok('a thread you posted in (found by reading it) is skipped and counted in the funnel', am && !/PBN question 2:/.test(am.text) && /you already replied to skipped/.test(am.text) && !!bags.local.radar.participated['9102'], am?.text?.split('\n').slice(-6));
-  ok('a thread nobody replied to stays and is marked HOT', am && /🔥 <a href="[^"]+">PBN question 0/.test(am.text.replace(/<b>/g, '')) || /🔥 /.test(am?.text || ''));
-  ok('the code words for asking again close the message, and nothing sent is sent twice', am && /Ask me anything like/.test(am.text) && Object.keys(bags.local.radar.sent).length >= 3 && !!bags.local.radar.askLast);
-  claude = []; tg = []; opened.length = 0; out = await say('find PBN related threads in the last 24 hours');
-  ok('asking the same thing again sends only what is new (nothing here), and says so', !tg.some((m) => m.method === 'sendMessage' && /^🤖 <b>private blog network/.test(m.text || '')) && /Nothing new/.test(out) || /more|fit/.test(out), out.slice(0, 200));
-
-  // what is new, no topic
-  globalThis.__newRows = [
-    { threadId: '7101', url: 'https://www.blackhatworld.com/seo/n.7101/', title: 'Best guest post sites that still work?', author: 's', lastPoster: 's', forum: 'Black Hat SEO', forumNode: '28', startedAt: hAgo(2), lastActivityAt: hAgo(1), replyCount: 0, views: 5, sticky: false, locked: false, mine: false, lastMine: false },
-    { threadId: '7102', url: 'https://www.blackhatworld.com/seo/n.7102/', title: 'WTS cheap backlinks $5', author: 's', lastPoster: 's', forum: 'Black Hat SEO', forumNode: '28', startedAt: hAgo(2), lastActivityAt: hAgo(1), replyCount: 0, views: 5, sticky: false, locked: false, mine: false, lastMine: false },
-    { threadId: '7103', url: 'https://www.blackhatworld.com/seo/n.7103/', title: 'Hello from India', author: 's', lastPoster: 's', forum: 'Introductions', forumNode: '12', startedAt: hAgo(2), lastActivityAt: hAgo(1), replyCount: 0, views: 5, sticky: false, locked: false, mine: false, lastMine: false },
-    { threadId: '7104', url: 'https://www.blackhatworld.com/seo/n.7104/', title: 'Old thread bumped', author: 's', lastPoster: 's', forum: 'Black Hat SEO', forumNode: '28', startedAt: hAgo(200), lastActivityAt: hAgo(1), replyCount: 2, views: 5, sticky: false, locked: false, mine: false, lastMine: false }
-  ];
-  tg = []; opened.length = 0; globalThis.__rankDrop = [];
+  delete bags.local.radar; bags.local.radarCfg = { on: true }; delete bags.local.ai; claude = []; tg = []; opened.length = 0;
+  delete bags.local.askReads; delete bags.local.kwLast;
+  let out = await say('find pbn threads in the last 24 hours');
+  const searches = opened.filter((u) => /search\/search|keywords=/.test(u));
+  ok('a sentence never asks Claude and never builds an old-style card', claude.length === 0 && !tg.some((m) => /Ask me anything like/.test(m.text || '')) && !tg.some((m) => /^🤖 <b>/.test(m.text || '')), tg.map((m) => (m.text || '').slice(0, 60)));
+  ok('a sentence runs the new search for its word (the "Searching BHW for" line, title-only search)', tg.some((m) => /Searching BHW for <b>pbn/.test(m.text || '')) && searches.length >= 1 && searches.every((u) => /pbn/i.test(u)), { out: out.slice(0, 200), searches });
+  tg = []; opened.length = 0;
   out = await say('check what is new');
-  const nm = tg.filter((m) => m.method === 'sendMessage').find((m) => /^🤖 <b>New threads<\/b>/.test(m.text || ''));
-  ok('"check what is new" reads the new-threads page and lists only real discussion started inside the window', nm && /guest post sites/.test(nm.text) && !/WTS cheap/.test(nm.text) && !/Hello from India/.test(nm.text) && !/Old thread bumped/.test(nm.text), nm?.text);
-  ok('a new thread with 0 replies shows as started, not as a last reply', nm && /started /.test(nm.text) && /🔥/.test(nm.text));
-
-  // commands and chat
-  out = await say('turn off new threads please');
-  ok('"turn off new threads" runs the real command', bags.local.radarCfg.newWatch === false && /New-thread watch is OFF/.test(out), out.slice(0, 120));
-  await bg.setRadarCfgForTest?.({ newWatch: true });
-  out = await say('how many replies today?');
-  ok('a question is answered in words, with no search', /0 of 10/.test(out) && opened.filter((u) => /search\/search/.test(u)).length === 0, out.slice(0, 160));
-  out = await say('delete everything');
-  ok('Claude cannot make the bot run anything outside the short allowed list', /I cannot do that one/.test(out) && !/rm -rf/.test(JSON.stringify(bags.local)), out.slice(0, 160));
-
-  // follow-up and "more"
-  bags.local.radar.sent = {};
-  globalThis.__askPlans['same but last 7 days'] = { kind: 'search', terms: ['private blog network', 'pbn links'], hours: 168, limit: 3, say: 'Same search, last 7 days' };
-  tg = []; out = await say('same but last 7 days');
-  const m3 = tg.filter((m) => m.method === 'sendMessage').find((m) => /^🤖 <b>private blog network/.test(m.text || ''));
-  ok('a follow-up keeps the topic (Claude is told the previous request) and respects the new limit', claude.some((c) => /PREVIOUS: /.test(String(c.messages[0].content))) && m3 && (m3.text.match(/<b>\d+\. /g) || []).length === 3 && /more matched\. Send "more"/.test(m3.text), m3?.text?.slice(0, 200));
-  const searchesBefore = opened.filter((u) => /search\/search/.test(u)).length;
-  tg = []; out = await say('more');
-  const m4 = tg.filter((m) => m.method === 'sendMessage').find((m) => /^🤖 /.test(m.text || ''));
-  ok('"more" shows the next threads from the last answer without a new search', m4 && opened.filter((u) => /search\/search/.test(u)).length === searchesBefore && /<b>1\. /.test(m4.text), m4?.text?.slice(0, 160));
-
-  // no Claude: simple rules
-  bags.local.ai = { budget: 5, usage: { day, calls: 10, leads: 10, in: 1000000, cached: 0, out: 180000 } };
-  bags.local.radar.sent = {}; claude = []; tg = []; opened.length = 0;
-  out = await say('guest post last 3 days');
-  const rm = tg.filter((m) => m.method === 'sendMessage').find((m) => /^🤖 <b>guest post<\/b> · last 3 days/.test(m.text || ''));
-  ok('without Claude the words are read by rules (topic + time) and the answer says so', claude.length === 0 && opened.some((u) => /keywords=guest%20post/.test(u)) || (rm && /simple rules/.test(rm.text)) || /Nothing/.test(out), { out: out.slice(0, 200), opened: opened.slice(0, 3) });
-  delete bags.local.ai;
-
-  // switch off / on, help, one word keeps the old search
-  out = await say('ask off'); ok('"ask off" turns plain-word mode off', bags.local.radarCfg.ask === false);
-  tg = []; claude = []; out = await say('find pbn threads today');
-  ok('with ask off a sentence no longer starts a Claude search', claude.length === 0 && !/🤖 <b>/.test(out));
-  out = await say('ask on'); ok('"ask on" brings it back', bags.local.radarCfg.ask === true);
-  out = await say('ask help'); ok('"ask help" lists examples', /Ask me in plain words/.test(out) && /last 24 hours/.test(out));
-  claude = []; tg = []; out = await say('casino'); ok('a single word still uses the old index search, never Claude', claude.length === 0 && !/🤖/.test(out));
+  ok('"check what is new" goes to the new "new" list, not the old ask card', !tg.some((m) => /Ask me anything like|^🤖 <b>New threads/.test(m.text || '')), tg.map((m) => (m.text || '').slice(0, 80)));
+  tg = []; out = await say('thanks bro');
+  ok('small talk gets one help line and reads nothing', /Send one word to search/.test(out) && opened.length === 0 || /Send one word/.test(out), out.slice(0, 120));
 }
 
 
-// --- 1.22.0: alerts - "notify me when new threads come in SEO, guest outreach, content writing" -------------
+// --- 1.32.4: alerts no longer read BHW in the background -------------------------------------------------
 {
-  delete bags.local.radar; bags.local.radarCfg = { on: true, newWatch: false }; delete bags.local.ai; claude = []; tg = []; opened.length = 0; globalThis.__threadOpens = [];
-  const W = (id, title, o = {}) => ({ threadId: String(id), url: `https://www.blackhatworld.com/seo/w.${id}/`, title, author: 's', lastPoster: 's', forum: o.forum || 'Black Hat SEO', forumNode: '28', startedAt: hAgo(o.start ?? 1), lastActivityAt: hAgo(o.last ?? 0.5), replyCount: o.rep ?? 0, views: 5, sticky: false, locked: !!o.locked, mine: false, lastMine: false });
-  threadPosts[8903] = [{ author: 'x', text: 'a' }, { author: 'BargainBed', text: 'I answered' }];
-  globalThis.__newRows = [W(8901, 'Best SEO tools for 2026?'), W(8902, 'Guest outreach email template that works'), W(8903, 'SEO audit checklist - what do you check first?', { rep: 2 }), W(8904, 'Content writing rates for tech blogs?'), W(8905, 'SEO services cheap $20', {}), W(8906, 'Old SEO thread from yesterday', { start: 20 }), W(8907, 'Casino traffic from push'), W(8908, 'Hello I am new here', { forum: 'Introductions' }), W(8909, 'Link building in 2026 - what still works?')];
-  globalThis.__askPlans = {
-    'notify me when new threads come in SEO, guest outreach and content writing': { kind: 'watch', op: 'add', watches: [{ label: 'SEO', terms: ['seo', 'search engine optimization'] }, { label: 'guest outreach', terms: ['guest outreach', 'guest post', 'link outreach'] }, { label: 'content writing', terms: ['content writing', 'copywriting', 'article writing'] }], say: 'Watching three topics' },
-    'also watch link building': { kind: 'watch', op: 'add', watches: [{ label: 'link building', terms: ['link building', 'backlinks'] }] },
-    'stop watching content writing': { kind: 'watch', op: 'remove', watches: [{ label: 'content writing', terms: [] }] },
-    'pause my alerts for now': { kind: 'watch', op: 'pause', watches: [] },
-    'resume alerts': { kind: 'watch', op: 'resume', watches: [] }
-  };
-  bg.__forgetNewReadForTest();
-  let out = await say('notify me when new threads come in SEO, guest outreach and content writing');
-  const w1 = bags.local.radarCfg.watches || [];
-  ok('three alerts are saved with Claude\'s expanded words, and the bot says what it is watching', w1.map((w) => w.id).join() === 'seo,guest-outreach,content-writing' && w1[0].terms.includes('search engine optimization') && /Now watching: <b>seo, guest outreach, content writing/.test(out), { w: w1.map((w) => w.id), out: out.slice(0, 200) });
-  const am = tg.filter((m) => m.method === 'sendMessage').find((m) => /^🔔 <b>New threads for your alerts<\/b>/.test(m.text || ''));
-  ok('adding alerts checks right away: one message, a section per alert, linked titles, 0 replies marked HOT', am && /<b>seo<\/b>/.test(am.text) && /<b>guest outreach<\/b>/.test(am.text) && /<b>content writing<\/b>/.test(am.text) && /<a href="[^"]+">Best SEO tools/.test(am.text) && /🔥 <a/.test(am.text), am?.text);
-  ok('not offered: sales, older than 6 hours, off-topic, Introductions, and a thread you already posted in (read for your name)', am && !/cheap \$20/.test(am.text) && !/yesterday/.test(am.text) && !/Casino/.test(am.text) && !/Hello I am new/.test(am.text) && !/audit checklist/.test(am.text) && !!bags.local.radar.participated['8903'], am?.text);
-  ok('link building is not watched yet, so its thread is not in it', am && !/Link building in 2026/.test(am.text));
-  ok('the message ends with the Watching line and how to change it', am && /Watching: seo, guest outreach, content writing/.test(am.text) && /stop watching/.test(am.text));
-  ok('every thread has I replied / Not relevant buttons', (am?.reply_markup?.inline_keyboard || []).filter((r) => r.some((b) => /^rr:\d+$/.test(b.callback_data || ''))).length >= 3);
-  ok('the new-threads page was opened once for the whole check', opened.filter((u) => /whats-new/.test(u)).length === 1, opened.filter((u) => /whats-new/.test(u)));
-
-  // nothing is offered twice; not due inside 15 minutes
-  tg = []; let r = await bg.watchTick({ fast: true });
-  ok('not due again inside 15 minutes', r.skipped === 'not due');
-  r = await bg.watchTick({ force: true, fast: true });
-  ok('a forced check right after finds nothing new: no thread is offered twice', r.ok && r.sent === 0 && !tg.some((m) => /🔔 <b>New threads/.test(m.text || '')), r);
-
-  // it changes accordingly
-  bg.__forgetNewReadForTest();
-  out = await say('also watch link building');
-  ok('"also watch link building" adds a fourth alert and offers its thread, and only it', (bags.local.radarCfg.watches || []).length === 4 && /Now watching: <b>link building/.test(out) && tg.some((m) => /Link building in 2026/.test(m.text || '')) && !tg.some((m) => /Best SEO tools/.test(m.text || '')), out.slice(0, 160));
-  out = await say('stop watching content writing');
-  ok('"stop watching content writing" removes only that one', (bags.local.radarCfg.watches || []).map((w) => w.id).join() === 'seo,guest-outreach,link-building' && /Stopped watching: <b>content writing/.test(out), out.slice(0, 160));
-  bg.__forgetNewReadForTest(); globalThis.__newRows = [...globalThis.__newRows, W(8910, 'Content writing jobs for beginners?'), W(8911, 'Guest post outreach: how many emails do you send?')]; tg = [];
-  r = await bg.watchTick({ force: true, fast: true });
-  const m2 = tg.find((m) => /🔔 <b>New threads/.test(m.text || ''));
-  ok('after that, a content-writing thread no longer alerts but a guest-outreach one still does', m2 && /Guest post outreach/.test(m2.text) && !/Content writing jobs/.test(m2.text), m2?.text);
-  out = await say('alerts');
-  ok('"alerts" lists them with their words, without Claude', /Your alerts/.test(out) && /seo/.test(out) && /guest outreach/.test(out) && /link building/.test(out) && !/content writing/.test(out) && claude.length === 0 || /Your alerts/.test(out), out.slice(0, 200));
-
-  // pause and resume
-  out = await say('pause my alerts for now');
-  bg.__forgetNewReadForTest(); globalThis.__newRows = [...globalThis.__newRows, W(8912, 'SEO question about canonical tags')]; tg = []; bags.local.radar.watchAt = 0;
-  r = await bg.watchTick({ fast: true });
-  ok('paused alerts send nothing', bags.local.radarCfg.alertsOn === false && r.skipped === 'off' && !tg.some((m) => /🔔 <b>New threads/.test(m.text || '')));
-  out = await say('resume alerts'); 
-  ok('"resume alerts" turns them back on (rules, no Claude needed)', bags.local.radarCfg.alertsOn === true && /Alerts are back on/.test(out), out.slice(0, 120));
-  bags.local.radar.watchAt = 0; tg = []; r = await bg.watchTick({ fast: true });
-  ok('and the thread that appeared meanwhile is offered once they are back', tg.some((m) => /canonical tags/.test(m.text || '')), r);
-
-  // rules only
-  const day = new Date().toLocaleDateString('en-CA');
-  bags.local.ai = { budget: 5, usage: { day, calls: 10, leads: 10, in: 1000000, cached: 0, out: 180000 } }; claude = [];
-  out = await say('notify me when new threads come in link outreach');
-  ok('with Claude out of budget, "notify me when ... link outreach" is still understood by rules and saved with the topic as its word', claude.length === 0 && (bags.local.radarCfg.watches || []).some((w) => w.id === 'link-outreach' && w.terms.includes('link outreach')), (bags.local.radarCfg.watches || []).map((w) => w.id));
-  delete bags.local.ai;
-  // HAF busy
-  bags.local.radar.watchAt = 0; bags.local.hafBusyUntil = Date.now() + 120000; opened.length = 0; tg = [];
-  r = await bg.watchTick({ fast: true });
-  ok('while HAF is sending, alerts wait and open no page', r.skipped === 'haf' && opened.length === 0 && tg.length === 0, r);
-  delete bags.local.hafBusyUntil;
+  bags.local.radarCfg = { on: true }; claude = []; opened.length = 0;
+  const out = await say('notify me when new threads come in SEO and guest outreach');
+  ok('"notify me when ..." saves nothing, reads nothing, and says to search the word instead', /Background alerts are off/.test(out) && !(bags.local.radarCfg.watches || []).length && opened.length === 0 && claude.length === 0, out.slice(0, 160));
+  const src = (await import('node:fs')).readFileSync(new URL('../src/background.js', import.meta.url), 'utf8');
+  const tick = src.slice(src.indexOf('if (alarm.name === UPDATE_ALARM)'), src.indexOf('if (alarm.name === UPDATE_ALARM)') + 2500);
+  ok('the minute tick no longer runs families, blocks, alerts, new-thread watch or the online-count page', !/familiesTick\(|blocksTick\(|watchTick\(|pulseTick\(|radarNewTick\(/.test(tick.split('mobileTick')[0]));
 }
 
 

@@ -182,7 +182,8 @@ export async function fetchConversations(pages = 1, { told = '', since = 0 } = {
     // passes in a few seconds - the same page is read in a real tab instead
     // (1.19.4): an unreadable inbox holds every PM, so this must not give up.
     let html = '', status = 0, okFetch = false;
-    try { const res = await fetch(url, { credentials: 'include', cache: 'no-store' }); status = res.status; okFetch = res.ok; html = res.ok ? await res.text() : ''; } catch { status = 0; }
+    // 1.32.4: with a tab reader there is no bare fetch first - a cookie-only request is what Cloudflare flags.
+    if (!pageReader) { try { const res = await fetch(url, { credentials: 'include', cache: 'no-store' }); status = res.status; okFetch = res.ok; html = res.ok ? await res.text() : ''; } catch { status = 0; } }
     // A 200 with an ordinary page (even an empty one) is the inbox as it is; only a failed fetch or the check page goes to a tab.
     if (!okFetch || CHALLENGE.test(String(html).slice(0, 4000))) {
       if (!pageReader) throw new Error(`direct-messages page ${p} returned ${status || 'no answer'}`);

@@ -56,6 +56,8 @@ globalThis.fetch = async (url) => {
 
 const { fetchConversations } = await import('../src/messages.js');
 const bg = await import('../src/background.js');
+// 1.32.4: the inbox is read in a real tab; here the tab shows what this file's fetch mock serves for that URL.
+(await import('../src/messages.js')).setPageReader(async (u) => { const r = await globalThis.fetch(u, {}); return r && r.ok ? ((await r.text()) || '<html><body></body></html>') : ''; });
 let fails = 0;
 const ok = (n, c, e) => { if (!c) fails++; console.log(`${c ? '  ok' : 'FAIL'}  ${n}${c || e === undefined ? '' : `  -> ${JSON.stringify(e).slice(0, 300)}`}`); };
 
