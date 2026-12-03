@@ -32,6 +32,7 @@ import { materialMessages } from './material.js';
 import { runLab, runReviewLab, FILL_SYSTEM, parseFill, IDEAS_SYSTEM, ideasPrompt, parseIdeas } from './lab.js';
 import { readListingTab, readListingPages, readThreadTab, readThreadsInTabs, readSearchTab, WHATS_NEW, onPageRead, readInTab, extractThread, pageHtml, readsLastHour, isChallengePage } from './browse.js';
 import * as niche from './niche.js';
+import * as kws from './kwsearch.js';
 // The inbox is fetched; when Cloudflare answers the fetch with its check page, it is read in a real tab instead.
 setPageReader(async (url) => { try { const r = await readInTab(url, pageHtml); return r && r.html; } catch { return ''; } });
 import { pushLeads, fetchApproved, reportResult, fetchRecent } from './sync.js';
@@ -2965,7 +2966,67 @@ const setRadarCfg = async (patch) => { const { [RADAR_CFG]: c = {} } = await chr
  * HAF's own "next" / "next 5" (a number or nothing) is untouched: only a word
  * after "next" comes here.
  */
-async function radarSearch(keyword, n, cfg) { return nicheRun(keyword, cfg); }   // 1.29: every search word goes through the fresh + bumped finder
+async function radarSearch(keyword, n, cfg) { return kwRun(keyword, cfg); }   // 1.30: every search word = one BHW search for that word, counts first, then your pick
+
+/**
+ * 1.30: "casino" -> one BHW search for that word only (threads, newest first, last 30 days), up to 3 result pages,
+ * 20-35 s apart. Duplicates removed. A count summary with buttons goes to Telegram; the tapped group comes as a
+ * list (kwTap). Inside the hourly request budget, never while BHW's check is up.
+ */
+const KW_LAST = 'kwLast', KW_SHOWN = 'kwShown';
+async function kwRun(keyword, cfg) {
+  const chat = cfg.telegramChatId;
+  const kw = String(keyword || '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!kw) return;
+  const until = await radarPaused();
+  if (until) { await telegram.say(chat, `🔎 BHW's check is up, so searching waits (next re-check ${new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}). Send "${kw}" again after that. HAF keeps its place.`); return; }
+  const budget = await askPagesLeft();
+  if (budget.left < kws.KW_PAGES) { await telegram.say(chat, `🔎 Searches used ${niche.ASK_PAGES_PER_HOUR} BHW pages this hour (the safe limit, ${Math.floor(niche.ASK_PAGES_PER_HOUR / kws.KW_PAGES)} searches). Send "${kw}" again in ${budget.waitMin} min.`); return; }
+  await telegram.say(chat, `🔎 Searching BHW for <b>${h(kw)}</b>: up to ${kws.KW_PAGES} pages, slowly (about ${fastRuns ? 0 : 1}-2 min). Counts first, then you pick.`, { html: true });
+  await jobStart(`Search: ${kw}`);
+  const rows = [];
+  let pages = 0, stopped = '', url = `${searchUrl(kw, { days: kws.KW_DAYS })}&grouped=1`;
+  try {
+    for (let p = 1; p <= kws.KW_PAGES && url; p++) {
+      if (p > 1) await new Promise((r) => setTimeout(r, gapMs()));
+      await noteAsk(); pages++;
+      const page = await readInTab(url, extractRadarSearch);
+      if (page && page.loggedIn === false) throw new Error('signed out of BHW');
+      rows.push(...(page.rows || []));
+      if (!page.next || !(page.rows || []).length) break;
+      url = searchPage(page.url || '', p + 1);
+    }
+  } catch (e) {
+    stopped = e.message;
+    if (/blocked/i.test(e.message)) await wall(e.message);
+    await log(`Search ${kw}: ${e.message}`, 'error');
+  } finally { await jobEnd(); }
+  if (/signed out/.test(stopped)) { await telegram.say(chat, '🔎 This Chrome is signed out of BHW, so search is unavailable. Sign in to BHW on the server and send it again.'); return; }
+  const { items, dupes } = kws.dedupe(rows);
+  const { [KW_SHOWN]: shown = {} } = await chrome.storage.local.get(KW_SHOWN);
+  const marked = kws.markSeen(items, shown);
+  const g = kws.groupsOf(marked);
+  await chrome.storage.local.set({ [KW_LAST]: { kw, at: Date.now(), groups: g } });
+  const online = await onlineLine(false).catch(() => '');
+  let text = kws.formatSummary(kw, g, { total: items.length, dupes, pages, online });
+  if (stopped) text += `\n\n⚠️ Stopped after ${pages} page${pages === 1 ? '' : 's'}: ${/blocked/i.test(stopped) ? 'BHW showed its check - everything pauses and re-checks every 10 min' : h(stopped)}`;
+  await telegram.sendCard(chat, text, kws.summaryKeyboard(g));
+  await log(`Search "${kw}": ${pages} page(s), ${items.length} thread(s), ${dupes} duplicate(s) removed`);
+}
+/** A button under the summary: send that group's list, then remember what was shown. */
+async function kwTap(ev, cfg) {
+  const key = String(ev.threadId || '');
+  const { [KW_LAST]: last } = await chrome.storage.local.get(KW_LAST);
+  if (!last || !last.groups || !last.groups[key]) return 'That search is gone - send the word again.';
+  if (Date.now() - last.at > kws.KW_LAST_HOURS * 3600000) return 'That search is old - send the word again for fresh numbers.';
+  const { [KW_SHOWN]: shown = {} } = await chrome.storage.local.get(KW_SHOWN);
+  const list = kws.order(kws.markSeen(last.groups[key], shown));   // marked again: a list tapped twice shows (1) the second time
+  await telegram.sendCard(cfg.telegramChatId, kws.formatList(last.kw, key, list, { tz: zoneOf(cfg) }), null);
+  await chrome.storage.local.set({ [KW_SHOWN]: kws.remember(shown, list.slice(0, kws.KW_LIST_MAX)) });
+  return `${kws.LABELS[key]}: ${list.length}`;
+}
+export const __kwRunForTest = (kw, cfg) => { fastRuns = true; return kwRun(kw, cfg); };
+export const __kwTapForTest = kwTap;
 
 const NICHE_SHOWN = 'nicheShown', ASK_LOG = 'askReads';
 const gapMs = () => (fastRuns ? 0 : 20000 + Math.random() * 15000);   // 20-35 s between any two pages: a person reading, never a burst
@@ -3982,8 +4043,7 @@ export const GUIDE = [
   '',
   '<b>Daily</b>',
   '<b>new today</b> (or <b>new</b>) - threads started today, most replies first, then views. 🔥 = casino',
-  '<b>casino</b> / <b>pbn</b> / <b>peptides</b> / any word - 🆕 up to 5 FRESH (last 3 days) + 🔁 up to 10 BUMPED since yesterday, max 2 pages long, never repeated',
-  '<b>compare casino</b> - tests 4 ways to find threads and says which works best',
+  '<b>casino</b> / <b>pbn</b> / <b>peptides</b> / any word - BHW search for that word (newest, 3 pages). Counts first, then tap Buyers / Services / Questions / Low replies. Titles are links; 🆕 NEW or (n) = shown n times before, +k = new replies since. Max 4 an hour',
   '',
   '<b>HAF and Want to Buy</b> (these run on their own)',
   '<b>haf</b> / <b>haf 24</b> - HAF threads with no DM and no reply yet',
@@ -4000,7 +4060,7 @@ export const GUIDE = [
   '<b>new threads on</b> / <b>off</b> - the old every-10-minutes messages',
   '<b>online</b> - how many are on BHW · <b>others on</b> / <b>off</b> - other forums as cards',
   '',
-  '<b>resume</b> - after YOU cleared BHW\'s check in the server\'s Chrome: start reading again (slowly)',
+  '<b>resume</b> - start reading again now (it also resumes by itself: re-checks every 10 min, and within a minute after you tick BHW\'s box on the SERVER)',
   '<b>guide</b> - send and pin this list again · <b>help</b> - every keyword'
 ].join('\n');
 
@@ -4011,10 +4071,10 @@ async function pinGuide(cfg) {
   return !!id;
 }
 async function guideOnce() {
-  const { guidePinned1291 } = await chrome.storage.local.get('guidePinned1291');
-  if (guidePinned1291) return;
+  const { guidePinned130 } = await chrome.storage.local.get('guidePinned130');
+  if (guidePinned130) return;
   const cfg = await getConfig();
-  if (await pinGuide(cfg)) await chrome.storage.local.set({ guidePinned1291: Date.now() });
+  if (await pinGuide(cfg)) await chrome.storage.local.set({ guidePinned130: Date.now() });
 }
 
 const HELP = [
@@ -4048,7 +4108,7 @@ const HELP = [
   '',
   '<b>Search</b>',
   '<b>new today</b> (or just <b>new</b>) - every discussion thread started today, most replies first, then views',
-  '<b>casino</b> (any word) - up to 5 FRESH threads (last 3 days) + 10 BUMPED since yesterday, max 2 pages long, never repeated; reads at most 8 BHW pages slowly · <b>compare casino</b> - which way finds the most',
+  '<b>casino</b> (any word) - one BHW search for that word: newest threads of the last 30 days, 3 pages, duplicates removed. Counts first, then tap Buyers / Services / Questions / Low replies for the list (title = link, replies, NEW or (n) shown before, +k replies since). Max 4 searches an hour',
   '<b>casino new</b> · <b>casino bump</b> · <b>casino done</b> - only fresh, only bumped, only answered',
   '',
   '<b>What is watched</b>',
@@ -5099,6 +5159,11 @@ export async function pollTaps() {
     }
 
     // Reply Radar's own two buttons and its "radar ..." words: answered here, never reaching the lead code below.
+    if (ev.kind === 'tap' && ev.action === 'kw') {   // 1.30: keyword search buttons
+      await telegram.ackTap(ev.id, await kwTap(ev, cfg).catch((e) => `Could not do that: ${e.message}`));
+      done++;
+      continue;
+    }
     if (ev.kind === 'tap' && (ev.action === 'rr' || ev.action === 'rx')) {
       await telegram.ackTap(ev.id, await radarTap(ev, cfg).catch((e) => `Could not do that: ${e.message}`));
       done++;
