@@ -33,6 +33,7 @@ import { runLab, runReviewLab, FILL_SYSTEM, parseFill, IDEAS_SYSTEM, ideasPrompt
 import { readListingTab, readListingPages, readThreadTab, readThreadsInTabs, readSearchTab, WHATS_NEW, onPageRead, readInTab, extractThread, pageHtml, readsLastHour, isChallengePage } from './browse.js';
 import * as niche from './niche.js';
 import * as kws from './kwsearch.js';
+import * as kwl from './keywords.js';
 import { updateText, newer as versionNewer } from './changes.js';
 // The inbox is fetched; when Cloudflare answers the fetch with its check page, it is read in a real tab instead.
 setPageReader(async (url) => { try { const r = await readInTab(url, pageHtml); return r && r.html; } catch { return ''; } });
@@ -3232,6 +3233,7 @@ const searchPage = (firstUrl, n) => {
 async function radarCommand(body, cfg) {
   const text = String(body || '').trim();
   let x;
+  if (/^\/?(keywords?|categories|keyword list|kw)\s*[.!]?$/i.test(text)) { await telegram.sendCard(cfg.telegramChatId, kwl.categoriesText(), kwl.categoriesKeyboard()); return true; }   // 1.32
   if ((x = text.match(/^\/?compare\s+([a-z][a-z0-9 .+-]{1,40}?)\s*[.!]?$/i))) { await nicheRun(x[1].trim(), cfg, { compare: true }); return true; }
   if ((x = text.match(/^\/?next\s+([a-z][a-z0-9 .+-]{1,40}?)\s*(\d{1,2})?\s*[.!]?$/i)) && !/^(reset|all|more)$/i.test(x[1].trim())) { await radarSearch(x[1].trim(), x[2] ? Number(x[2]) : 0, cfg); return true; }
   if ((x = text.match(/^\/?family\s+([a-z][a-z0-9 .+-]{1,40})\s*$/i))) {
@@ -4116,6 +4118,7 @@ export const GUIDE = [
   '',
   '<b>Daily</b>',
   '<b>new</b> (or <b>new today</b>) - BHW\'s newest threads (max 10 pages, stops at what you already got), last 24 h, counted by topic: Casino / PBN / SEO / Ads / Crypto. Tap a topic for its list. Every ~8 hours is plenty',
+  '<b>keywords</b> - 10 niche categories + 🛒 Buyer phrases; tap a category for its 10 keywords, tap a keyword to search it',
   '<b>casino</b> / <b>pbn</b> / <b>peptides</b> / any word - BHW search for that word (newest, 3 pages). Counts first, then tap Buyers / Services / Questions / Low replies. Titles are links; 🆕 NEW or (n) = shown n times before, +k = new replies since; pages, replies a day, +k in h since the last look; 🔥 = going hot (10+ a day). Max 5 an hour',
   '',
   '<b>HAF and Want to Buy</b> (these run on their own)',
@@ -4144,10 +4147,10 @@ async function pinGuide(cfg) {
   return !!id;
 }
 async function guideOnce() {
-  const { guidePinned1312 } = await chrome.storage.local.get('guidePinned131');
-  if (guidePinned1312) return;
+  const { guidePinned132 } = await chrome.storage.local.get('guidePinned131');
+  if (guidePinned132) return;
   const cfg = await getConfig();
-  if (await pinGuide(cfg)) await chrome.storage.local.set({ guidePinned1312: Date.now() });
+  if (await pinGuide(cfg)) await chrome.storage.local.set({ guidePinned132: Date.now() });
 }
 
 const HELP = [
@@ -5232,6 +5235,20 @@ export async function pollTaps() {
     }
 
     // Reply Radar's own two buttons and its "radar ..." words: answered here, never reaching the lead code below.
+    if (ev.kind === 'tap' && (ev.action === 'kc' || ev.action === 'ks')) {   // 1.32: keyword categories
+      if (ev.action === 'kc') {
+        const c = kwl.clusterOf(ev.threadId);
+        if (c) await telegram.sendCard(cfg.telegramChatId, kwl.clusterText(c), kwl.clusterKeyboard(c));
+        else await telegram.sendCard(cfg.telegramChatId, kwl.categoriesText(), kwl.categoriesKeyboard());
+        await telegram.ackTap(ev.id, c ? c.label : 'Categories');
+      } else {
+        const w = kwl.wordOf(ev.threadId);
+        await telegram.ackTap(ev.id, w ? `Searching "${w}"…` : 'That button is from an old list - send "keywords" again.');
+        if (w) await kwRun(w, cfg).catch((e) => log(`keyword search: ${e.message}`, 'error'));
+      }
+      done++;
+      continue;
+    }
     if (ev.kind === 'tap' && (ev.action === 'kw' || ev.action === 'nw')) {   // 1.30 keyword search / 1.31 new-thread topic buttons
       await telegram.ackTap(ev.id, await kwTap(ev, cfg).catch((e) => `Could not do that: ${e.message}`));
       done++;

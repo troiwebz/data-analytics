@@ -287,6 +287,18 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
   ok('1.30 paused: says searching waits and when the next re-check is, reads nothing', /check is up/.test(out) && /next re-check/.test(out) && !opened.length, out);
   out = await say('resume');
   ok('1.29.3 "resume" lifts the pause, HAF slow for 30 min', /Resumed/.test(out) && !bags.local.radarBackoffUntil && bags.local.hafSlowUntil > Date.now() + 25 * 60000, out);
+  // 1.32 "keywords": categories first, then 10 keywords, then a tap runs the search
+  bags.local.askReads = []; delete bags.local.radarBackoffUntil; delete bags.local.sourcesBackoffUntil;
+  tg = []; out = await say('keywords');
+  { const card = tg.find((m) => m.method === 'sendMessage' && m.reply_markup) || {};
+    const btns = (card.reply_markup?.inline_keyboard || []).flat();
+    ok('1.32 "keywords": 11 category buttons (10 niches + Buyer phrases), nothing read from BHW', btns.length === 11 && btns.some((b) => b.callback_data === 'kc:buyer') && btns.some((b) => /Casino/.test(b.text)) && !opened.length, btns.map((b) => b.text)); }
+  { const r1 = await tap('kc:pbn'); const card = r1.find((m) => m.method === 'sendMessage' && m.reply_markup) || {};
+    const btns = (card.reply_markup?.inline_keyboard || []).flat();
+    ok('1.32 tap a category: its 10 keywords + back button, still nothing read', btns.length === 11 && btns[0].text === 'pbn' && btns.some((b) => b.text === 'niche edits') && btns.some((b) => b.callback_data === 'kc:all') && !opened.length, btns.map((b) => b.text)); }
+  { opened.length = 0; const r2 = await tap('ks:pbn.4');
+    ok('1.32 tap a keyword: the normal search runs for that word', opened.some((u) => /keywords=niche%20edits/.test(u)) && r2.some((m) => m.method === 'sendMessage' && /threads found|Nothing found/.test(m.text || '')) && r2.some((m) => m.method === 'answerCallbackQuery'), { opened, sent: r2.map((m) => m.method) }); }
+  { const r3 = await tap('ks:nope.9'); ok('1.32 a stale keyword button says so and searches nothing', r3.some((m) => m.method === 'answerCallbackQuery' && /old list/.test(m.text || '')), r3.map((m) => [m.method, m.text])); }
   out = await say('limit 2');
   ok('1.29.1 "limit 2" sets Claude\'s daily limit to $2', /daily limit is now \$2\.00/.test(out), out);
 }

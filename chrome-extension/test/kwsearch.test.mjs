@@ -101,6 +101,12 @@ ok('each list send adds 1 to the count and stores the reply count', sh['40'].n =
   ok('no growth shown on the first look', kws.applyMetrics([{ ...R(801, 'x', { rep: 3 }) }], {}, now)[0].grew === null); }
 { const g = kws.groupsOf(kws.applyMetrics([{ ...R(900, 'Need casino SEO', { rep: 30, h: 24 }), seen: 0 }, { ...R(901, 'Casino question?', { rep: 1, h: 24 }), seen: 0 }], {}, now));
   ok('a 🔥 Going hot button comes first when something is hot', g.hot.length === 1 && JSON.stringify(kws.summaryKeyboard(g).inline_keyboard[0][0]).includes('kw:hot')); }
+
+{ const K = await import('../src/keywords.js');
+  ok('1.32: 11 categories x 10 keywords, no duplicate keywords', K.CLUSTERS.length === 11 && K.CLUSTERS.every((c) => c.words.length === 10) && new Set(K.CLUSTERS.flatMap((c) => c.words)).size === 110);
+  const all = [...K.categoriesKeyboard().inline_keyboard.flat(), ...K.CLUSTERS.flatMap((c) => K.clusterKeyboard(c).inline_keyboard.flat())];
+  ok('1.32: every button fits Telegram (callback data under 64 bytes)', all.every((b) => Buffer.byteLength(b.callback_data) <= 64));
+  ok('1.32: a keyword button maps back to its word', K.wordOf('pbn.4') === 'niche edits' && K.wordOf('buyer.0') === 'looking for' && K.wordOf('x.1') === ''); }
 // ---- live run ----
 globalThis.__searchCalls = 0;
 globalThis.__searchPages = [
