@@ -186,9 +186,15 @@ export async function noteRead(now = Date.now()) {
 export async function readsLastHour(now = Date.now()) {
   try { const { bhwReads = [] } = await chrome.storage.local.get('bhwReads'); return bhwReads.filter((t) => now - t < 3600000).length; } catch { return 0; }
 }
+/** 1.29.3: the check page that wants a human click ("Verify you are human"). Runs in the page. Never clicked by us. */
+export function needsHumanTick() {
+  const b = String((document.body && (document.body.innerText || document.body.textContent)) || '').slice(0, 3000);
+  return /verify you are human|complete the action below|completing the action below/i.test(b);
+}
 export async function readInTab(url, func, { settleMs, args = [] } = {}) {
   await noteRead();
   const tab = await chrome.tabs.create({ url, active: false });
+  let keepOpen = false, front = null;
   try {
     await waitForTabLoad(tab.id);
     await sleep(settleMs ?? between(1500, 4000));
@@ -197,10 +203,16 @@ export async function readInTab(url, func, { settleMs, args = [] } = {}) {
     // too early called that a wall and paused everything for 30 minutes or
     // more (1.19.4): wait up to ~30 s for it to clear first.
     if (settleMs !== 0) {
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 15; i++) {
         let probe = null, failed = false;
         try { [probe] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: isChallengePage }); } catch { failed = true; /* mid-navigation */ }
         if (!failed && !(probe && probe.result === true)) break;   // only a positive "this is the check page" waits
+        // 1.29.3: a hidden background tab is throttled by Chrome, and Cloudflare's own check can time out in it.
+        // Show the tab while the check runs (the browser does its normal check - nothing is clicked or solved),
+        // then go back to the tab that was in front.
+        if (i === 0 && chrome.tabs.update) {
+          try { const [cur] = await chrome.tabs.query({ active: true, windowId: tab.windowId }); front = cur && cur.id !== tab.id ? cur.id : null; await chrome.tabs.update(tab.id, { active: true }); } catch { /* fine */ }
+        }
         await sleep(3000);
         try { await waitForTabLoad(tab.id, 8000); } catch { /* it may not navigate */ }
       }
@@ -208,10 +220,20 @@ export async function readInTab(url, func, { settleMs, args = [] } = {}) {
     const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func, args });
     const out = r && r.result;
     if (!out) throw new Error('the page gave nothing back');
-    if (out.blocked) throw new Error(out.blocked);
+    if (out.blocked) {
+      // A check that wants a human tick stays open for you; the bot looks at it every minute and resumes when it clears.
+      let tick = false, check = false;
+      try { const [h] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: needsHumanTick }); tick = !!(h && h.result); } catch { /* fine */ }
+      try { const [c] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: isChallengePage }); check = !!(c && c.result === true); } catch { /* fine */ }
+      if (check || tick) {   // only Cloudflare's check page is kept; a rate-limit notice inside BHW is closed as before
+        try { const { bhwCheckTab = 0 } = await chrome.storage.local.get('bhwCheckTab'); keepOpen = !bhwCheckTab; if (keepOpen) await chrome.storage.local.set({ bhwCheckTab: tab.id }); } catch { /* fine */ }
+      }
+      throw new Error(tick ? `${out.blocked} - needs a human tick` : out.blocked);
+    }
     return out;
   } finally {
-    setTimeout(() => { try { Promise.resolve(chrome.tabs.remove(tab.id)).catch(() => {}); } catch { /* already gone */ } }, between(400, 1500));
+    if (front) { try { await chrome.tabs.update(front, { active: true }); } catch { /* gone */ } }
+    if (!keepOpen) setTimeout(() => { try { Promise.resolve(chrome.tabs.remove(tab.id)).catch(() => {}); } catch { /* already gone */ } }, between(400, 1500));
   }
 }
 

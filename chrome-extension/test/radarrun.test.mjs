@@ -284,7 +284,7 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
   out = await say('casino');
   ok('1.29.1 paused: says how many minutes left and how to resume, reads nothing', /reading again in \d+ min/.test(out) && /send "resume"/i.test(out) && !opened.length, out);
   out = await say('resume');
-  ok('1.29.1 "resume" lifts the pause, HAF slow for an hour', /Resumed/.test(out) && !bags.local.radarBackoffUntil && bags.local.hafSlowUntil > Date.now() + 50 * 60000, out);
+  ok('1.29.3 "resume" lifts the pause, HAF slow for 30 min', /Resumed/.test(out) && !bags.local.radarBackoffUntil && bags.local.hafSlowUntil > Date.now() + 25 * 60000, out);
   out = await say('limit 2');
   ok('1.29.1 "limit 2" sets Claude\'s daily limit to $2', /daily limit is now \$2\.00/.test(out), out);
 }

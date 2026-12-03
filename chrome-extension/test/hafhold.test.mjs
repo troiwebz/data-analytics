@@ -54,7 +54,7 @@ ok('a page that shows the check twice and then the forum is read normally, not c
 probes = 0; challengeFor = 99;
 function stillBlocked() { return { blocked: 'x' }; }
 let err = ''; try { await browse.readInTab('https://www.blackhatworld.com/forums/hire-a-freelancer.76/', stillBlocked, { settleMs: 1 }); } catch (e) { err = e.message; }
-ok('a check that never clears is still reported (after about 30 s of waiting), so the wall logic still works', /blocked/.test(err) && probes === 10, { probes, err });
+ok('a check that never clears is still reported (1.29.3: after about 45 s of waiting), so the wall logic still works', /blocked/.test(err) && probes >= 15 && probes <= 17, { probes, err });
 probes = 0; challengeFor = 0;
 r = await browse.readInTab('https://www.blackhatworld.com/x/', browse.extractListing, { settleMs: 1 });
 ok('a normal page costs one quick probe and nothing else', probes === 1 && r.rows.length === 1);

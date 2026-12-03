@@ -30,7 +30,7 @@ import { getIndex, upsertIndex, patchIndex, searchIndex, indexStats } from './th
 import { addToBank, bankMatches, bankStats } from './bank.js';
 import { materialMessages } from './material.js';
 import { runLab, runReviewLab, FILL_SYSTEM, parseFill, IDEAS_SYSTEM, ideasPrompt, parseIdeas } from './lab.js';
-import { readListingTab, readListingPages, readThreadTab, readThreadsInTabs, readSearchTab, WHATS_NEW, onPageRead, readInTab, extractThread, pageHtml, readsLastHour } from './browse.js';
+import { readListingTab, readListingPages, readThreadTab, readThreadsInTabs, readSearchTab, WHATS_NEW, onPageRead, readInTab, extractThread, pageHtml, readsLastHour, isChallengePage } from './browse.js';
 import * as niche from './niche.js';
 // The inbox is fetched; when Cloudflare answers the fetch with its check page, it is read in a real tab instead.
 setPageReader(async (url) => { try { const r = await readInTab(url, pageHtml); return r && r.html; } catch { return ''; } });
@@ -165,8 +165,15 @@ export async function alertUnreadDms(rows, me, cfg) {
   return { told: fresh.length };
 }
 export async function checkDmBadge(badge) {
-  if (!(badge > 0) || Date.now() - dmCheckAt < 3 * 60000) return { skipped: true };
+  // 1.29.3: an unread badge used to re-read your inbox on EVERY HAF read (every 3 min) until you opened BHW -
+  // double the page loads, and BHW's check came 10 min after a new message. Now: only when the number goes UP,
+  // at most every 15 min, never while BHW's check is up. The hourly inbox read stays the backstop.
+  const { dmBadgeLast = 0 } = await chrome.storage.local.get('dmBadgeLast');
+  if (!(badge > 0)) { if (dmBadgeLast) await chrome.storage.local.set({ dmBadgeLast: 0 }); return { skipped: true }; }
+  if (badge <= dmBadgeLast || Date.now() - dmCheckAt < 15 * 60000) return { skipped: true };
+  if (await walled()) return { skipped: 'wall' };
   dmCheckAt = Date.now();
+  await chrome.storage.local.set({ dmBadgeLast: badge });
   const cfg = await getConfig();
   if (cfg.dmAlerts === false || !cfg.telegramChatId) return { skipped: 'off' };
   const own = await ownership().catch(() => ({ active: true }));
@@ -177,6 +184,7 @@ export async function checkDmBadge(badge) {
 onPageRead((page) => { checkDmBadge(page.dmBadge).catch((e) => log(`new-message check: ${e.message}`, 'error')); });
 
 export async function syncSentPms({ pages = 1 } = {}) {
+  if (await walled()) return { skipped: 'wall' };   // 1.29.3: no inbox reads while BHW's check is up
   const cfg = await getConfig();
   const told = cfg.bhwUsername || cfg.boundAccount || '';
   const { rows, me } = await fetchConversations(pages, { told });
@@ -514,6 +522,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => alive(async () => {
     if (alarm.name === APPROVAL_ALARM) { await expireStaged(); await pollApprovals(); }
     if (alarm.name === TAP_ALARM) await pollTaps();
     if (alarm.name === UPDATE_ALARM) {          // the minute tick doubles as the night/auto runner
+      if (await walled()) await wallTabTick().catch((e) => log(`check tab: ${e.message}`, 'error'));
       await hafQuickTick().catch((e) => log(`quick HAF check: ${e.message}`, 'error'));
       await wtbTick().catch((e) => log(`Want to Buy check: ${e.message}`, 'error'));
       await runNightQueue().catch((e) => log(`night mode: ${e.message}`, 'error'));
@@ -1453,7 +1462,7 @@ export async function checkServiceBumps() {
   // sample is only useful if it keeps arriving on a schedule, not only when
   // there happens to be a thread to bump. Never fails the check: a missed
   // reading is one lost data point, not a broken poll.
-  const counts = await traffic.fetchOnlineCounts();
+  const counts = (await walled()) ? null : await traffic.fetchOnlineCounts();   // 1.29.3: not while BHW's check is up
   if (counts) await addTrafficSample(counts);
   const learned = traffic.isHighTrafficNow(await getTrafficSamples(), cfg);
   // Once there is enough real data, use it; until then, the manually
@@ -1638,19 +1647,51 @@ async function watch(cfg, key, isBad, badMsg, goodMsg) {
  * without a clean read in between; asking again at full strength is what
  * makes a rate limiter stay angry longer. */
 async function wall(why) {
-  const { [WALL_STRIKES_KEY]: strikes = 0 } = await chrome.storage.local.get(WALL_STRIKES_KEY);
-  const ms = Math.min(WALL_MAX_MS, WALL_BASE_MS * 2 ** strikes);
-  const mins = Math.round(ms / 60000);
-  await chrome.storage.local.set({ [WALL_KEY]: Date.now() + ms, [WALL_STRIKES_KEY]: strikes + 1, hafSlowUntil: Date.now() + ms + 60 * 60000 });   // 1.26.2: then an hour at the slow pace
-  await log(`${why} - pausing every BHW read for ${mins} minutes, then trying again quietly`, 'error');
-  await watch(await getConfig(), 'bhwWall', true,
-    `BlackHatWorld is blocking reads (${why}). Pausing every check for ${mins} minutes`
-    + (strikes ? ` (backing off longer - strike ${strikes + 1})` : '') + ', and retrying automatically.', '');
+  // 1.29.3: a fixed 10-minute pause, then ONE HAF page as the re-check. It used to double (30 min, 1 h, 2 h, 4 h)
+  // plus an hour at the slow pace - hours of silence after a check that had long cleared.
+  const { [WALL_STRIKES_KEY]: strikes = 0, [WALL_KEY]: was = 0 } = await chrome.storage.local.get([WALL_STRIKES_KEY, WALL_KEY]);
+  if (Date.now() < was) return;   // already paused: a second reader meeting the same check changes nothing
+  const ms = WALL_RECHECK_MS;
+  const until = Date.now() + ms;
+  await chrome.storage.local.set({ [WALL_KEY]: until, [WALL_STRIKES_KEY]: strikes + 1, hafSlowUntil: until + 30 * 60000 });
+  await log(`${why} - pausing every BHW read, re-checking with one page at ${hhmm(until)}`, 'error');
+  const cfg = await getConfig();
+  const tick = /tick|human/i.test(why);
+  await watch(cfg, 'bhwWall', true,
+    `BlackHatWorld showed its check (${why}). Everything is paused; I re-check with one page every 10 minutes (next ${hhmm(until)}) and tell you the moment it clears.`
+    + (tick ? ' It wants a human tick: on the server, open the BHW tab I left open in Chrome and tick the box - I notice within a minute, no need to send anything.' : ''), '');
+  // Still blocked after 3 re-checks (30 min): say once what usually fixes it.
+  if (strikes + 1 === 3 && cfg.telegramChatId) await telegram.say(cfg.telegramChatId, '⚠️ BHW\'s check has not cleared for 30 minutes. It usually needs a human tick: on the SERVER (not your phone) open Chrome, go to the BHW tab or blackhatworld.com, and tick the box. I keep re-checking every 10 minutes and resume by myself.');
+}
+const WALL_RECHECK_MS = 10 * 60000;
+const hhmm = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/**
+ * 1.29.3: while paused, look at the check tab readInTab left open (no new page load). When it shows BHW again -
+ * you ticked the box, or the check passed by itself - reading resumes at once and Telegram says so.
+ */
+export async function wallTabTick() {
+  const { bhwCheckTab: id = 0 } = await chrome.storage.local.get('bhwCheckTab');
+  if (!id) return { skipped: 'no check tab' };
+  let still = null;
+  try { const [p] = await chrome.scripting.executeScript({ target: { tabId: id }, func: isChallengePage }); still = p ? p.result === true : null; }
+  catch { await chrome.storage.local.remove('bhwCheckTab'); return { skipped: 'tab gone' }; }
+  if (still !== false) return { still: true };
+  let bhw = false;
+  try { const [q] = await chrome.scripting.executeScript({ target: { tabId: id }, func: () => !!document.querySelector('.p-pageWrapper, .p-body, .p-header') }); bhw = !!(q && q.result); } catch { /* navigating */ }
+  if (!bhw) return { still: true };
+  await chrome.storage.local.remove(['bhwCheckTab', WALL_KEY, WALL_STRIKES_KEY, RADAR_WALL_KEY]);
+  await chrome.storage.local.set({ hafSlowUntil: Date.now() + 20 * 60000 });
+  try { await chrome.tabs.remove(id); } catch { /* already closed */ }
+  await log('BHW check cleared in its tab - reading again');
+  await watch(await getConfig(), 'bhwWall', false, '', 'BHW\'s check is cleared - reading again now.');
+  return { cleared: true };
 }
 /** A read just succeeded - the backoff resets to its shortest length for next
  * time, and if a wall was announced, say it's over. */
 async function clearWallNotice(cfg) {
   await chrome.storage.local.remove(WALL_STRIKES_KEY);
+  { const { bhwCheckTab: id = 0 } = await chrome.storage.local.get('bhwCheckTab'); if (id) { await chrome.storage.local.remove('bhwCheckTab'); try { await chrome.tabs.remove(id); } catch { /* gone */ } } }
   await watch(cfg, 'bhwWall', false, '', 'BlackHatWorld reads are back to normal.');
 }
 
@@ -1664,8 +1705,8 @@ async function radarPaused() {
   return Date.now() < mine ? mine : 0;
 }
 async function radarWall(why) {
-  await chrome.storage.local.set({ [RADAR_WALL_KEY]: Date.now() + 2 * 3600000 });   // 1.27.3: was 30 minutes
-  await log(`${why} - Radar, Traffic and Hunt pause for 2 hours (HAF keeps reading)`, 'error');
+  await chrome.storage.local.set({ [RADAR_WALL_KEY]: Date.now() + 30 * 60000 });   // 1.29.3: 30 min (was 2 h); on request only anyway
+  await log(`${why} - searches pause for 30 minutes (HAF keeps reading)`, 'error');
 }
 // While HAF is sending a PM or posting, the side readers wait: no tab of theirs
 // opens next to HAF's content script.
@@ -4036,11 +4077,12 @@ async function takeHuntCommand(ev, cfg) {
   // 1.29.1: you cleared BHW's check yourself in the server's Chrome - start reading again now, slowly.
   if (/^\/?(resume|unpause|captcha (cleared|done|ok)|cleared)\s*[.!]?$/i.test(body)) {
     const was = await radarPaused();
-    await chrome.storage.local.remove([WALL_KEY, RADAR_WALL_KEY]);
-    await chrome.storage.local.set({ hafSlowUntil: Date.now() + 3600000 });
-    await log(`resume: you said the BHW check is cleared${was ? '' : ' (nothing was paused)'} - reading again, HAF at the slow pace for 1 hour`);
+    await chrome.storage.local.remove([WALL_KEY, RADAR_WALL_KEY, WALL_STRIKES_KEY, 'bhwCheckTab']);
+    await chrome.storage.local.set({ hafSlowUntil: Date.now() + 30 * 60000 });
+    await chrome.storage.local.remove('watch_bhwWall');
+    await log(`resume: you said the BHW check is cleared${was ? '' : ' (nothing was paused)'} - reading again, HAF at the slow pace for 30 min`);
     await telegram.say(cfg.telegramChatId, was
-      ? '▶️ Resumed. HAF reads at the slow pace for 1 hour, then normal. Searches work again. If BHW shows its check again, everything pauses again, for longer.'
+      ? '▶️ Resumed. HAF reads every 8 min for 30 min, then every 3 min. If BHW shows its check again, I pause and re-check every 10 minutes by myself.'
       : '▶️ Nothing was paused - everything is already reading.');
     return true;
   }
@@ -6049,6 +6091,7 @@ export async function runAutoQueue() {
   const due = auto.dueNow(leads).filter((l) => cfg.autoMode || l.autoTest);
   if (!cfg.autoMode && !due.length) return { skipped: 'off' };
   if (!due.length) return { due: 0 };
+  if (await walled()) return { due: due.length, sent: 0, skipped: 'wall' };   // 1.29.3: PMs wait for BHW's check to clear
 
   // Nothing sends itself unless this copy is provably the only one acting.
   const own = await ownership({ fresh: true }).catch((e) => ({ active: false, known: false, reason: e.message }));
