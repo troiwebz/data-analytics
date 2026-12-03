@@ -26,6 +26,7 @@ globalThis.chrome = {
     if (st !== 'bhw') return [{ result: { blocked: 'BHW blocked the page: Just a moment...' } }];
     if (func.name === 'pageHtml') return [{ result: { html: '<html><div class="structItemContainer"></div></html>', title: 'x' } }];
     if (func.name === 'extractRadarSearch') { const p = globalThis.__searchPages.shift() || { rows: [], next: false }; globalThis.__searchCalls++; return [{ result: { rows: p.rows, next: p.next, loggedIn: true, url: 'https://www.blackhatworld.com/search/123/?q=casino&o=date' } }]; }
+    if (func.name === 'extractRadarListing' && globalThis.__newPages) { const p = globalThis.__newPages.shift() || { rows: [], next: false }; globalThis.__newCalls++; return [{ result: { rows: p.rows, next: p.next, loggedIn: true, me: 'bargainbed', url: 'https://www.blackhatworld.com/whats-new/posts/555/' } }]; }
     if (func.name === 'extractListing' || func.name === 'extractRadarListing') return [{ result: { rows: [], me: 'bargainbed', loggedIn: true } }];
     return [{ result: true }];   // the inline "is this BHW's layout" probe
   } },
@@ -71,11 +72,14 @@ const g0 = kws.groupsOf(kws.markSeen([R(11, 'Need casino SEO', { rep: 1 }), R(12
 ok('groups: buyers 2, services 1, questions 1, low 2 (services never in low)', g0.buyers.length === 2 && g0.services.length === 1 && g0.questions.length === 1 && g0.low.length === 2, Object.fromEntries(Object.entries(g0).map(([k, v]) => [k, v.length])));
 const list = kws.formatList('casino', 'buyers', kws.order(kws.markSeen([R(21, 'Need <b>casino</b> SEO', { rep: 1, h: 1 }), R(22, 'Old casino job', { rep: 9, h: 50 })], { 22: { n: 1, replies: 6, at: now } })), { now, tz: 'Asia/Bangkok' });
 ok('every title is a tap-to-open link; HTML in titles is escaped', /<a href="https:\/\/www\.blackhatworld\.com\/seo\/t\.21\/">Need &lt;b&gt;casino&lt;\/b&gt; SEO<\/a>/.test(list), list);
-ok('NEW and (1) +3 since shown, with reply counts and when', /NEW <a/.test(list) && /\(1\) <a/.test(list) && /9 replies \(\+3 since\)/.test(list) && /today \d\d:\d\d/.test(list) && /2 days ago/.test(list), list);
+ok('NEW and (1) +3 since shown, with reply counts and when', /NEW <a/.test(list) && /\(1\) <a/.test(list) && /9 replies \(\+3 since\)/.test(list) && /(today|yesterday) \d\d:\d\d/.test(list) && /[23] days ago/.test(list), list);
 ok('unknown reply count is "?", never 0', /replies \?/.test(kws.formatList('x', 'buyers', [{ ...R(30, 'x'), replyCount: null, seen: 0 }], { now })));
 let sh = kws.remember({}, [R(40, 'a', { rep: 3 })]); sh = kws.remember(sh, [R(40, 'a', { rep: 5 })]);
 ok('each list send adds 1 to the count and stores the reply count', sh['40'].n === 2 && sh['40'].replies === 5);
 
+
+{ const N = Date.parse('2026-12-04T05:00:00Z');   // 12:00 in Bangkok
+  ok('"when": today / yesterday / n days ago, in your time zone', kws.when('2026-12-04T02:12:00Z', N, 'Asia/Bangkok') === 'today 09:12' && kws.when('2026-12-03T11:40:00Z', N, 'Asia/Bangkok') === 'yesterday 18:40' && kws.when('2026-12-01T05:00:00Z', N, 'Asia/Bangkok') === '3 days ago' && kws.when(null, N) === 'date unknown'); }
 // ---- live run ----
 globalThis.__searchCalls = 0;
 globalThis.__searchPages = [
@@ -115,5 +119,46 @@ delete bags.local.sourcesBackoffUntil;
 bags.local.kwLast.at = Date.now() - 4 * H;
 r = await bg.__kwTapForTest({ threadId: 'buyers' }, cfg);
 ok('an old summary button asks for a fresh search', /old/.test(r), r);
+
+// ---- 1.31 "new": topics ----
+ok('topics: casino first, then PBN, SEO, ads, crypto, other', kws.topicOf('Casino SEO in 2027') === 'casino' && kws.topicOf('Selling PBN links? no - need PBN advice') === 'pbn'
+  && kws.topicOf('Google core update hit my site') === 'seo' && kws.topicOf('Facebook ads account banned') === 'ads' && kws.topicOf('Best crypto airdrops') === 'crypto' && kws.topicOf('My cat') === 'other');
+const L = (id, title, o = {}) => ({ threadId: String(id), url: `https://www.blackhatworld.com/seo/n.${id}/`, title, author: o.author || `u${id}`, forum: o.forum || 'Black Hat SEO',
+  startedAt: new Date(now - (o.h ?? 1) * H).toISOString(), lastActivityAt: new Date(now - (o.la ?? o.h ?? 1) * H).toISOString(), replyCount: o.rep ?? 1 });
+bags.local.kwShown = {}; bags.local.askReads = []; delete bags.local.newCursor;
+globalThis.__newCalls = 0;
+globalThis.__newPages = [
+  { rows: [L(201, 'Starting an online casino, need advice', { rep: 3 }), L(202, 'Best traffic for igaming offers?', { rep: 0 }), L(203, 'Cheap casino backlinks ⭐'), L(204, 'Hello everyone, new here'), L(205, 'Need casino SEO', { forum: 'Hire a Freelancer' })], next: true },
+  { rows: [L(206, 'PBN footprints in 2027', { h: 5 }), L(207, 'Core update killed my rankings', { h: 6 }), L(208, 'Old thread bumped about casino', { h: 80, la: 7 })], next: true },
+  { rows: [L(209, 'Crypto airdrop farming', { h: 10 }), L(210, 'My cat walked on my keyboard', { h: 11 })], next: true },
+  { rows: [L(211, 'Facebook ads banned again', { h: 20 }), L(212, 'Something old', { h: 30, la: 30 })], next: true },
+  { rows: [L(213, 'page 5 - older activity', { h: 40, la: 40 })], next: true },
+  { rows: [L(299, 'page 6 must never be read', { h: 1 })], next: false }
+];
+opened.length = 0; sent = [];
+let nr = await bg.__newRunForTest(cfg);
+ok('"new" reads BHW\'s newest list, stops at activity older than 24 h (here page 4), never past 5', globalThis.__newCalls === 4 && opened.every((u) => /whats-new/.test(u)) && /whats-new\/posts\/555\/page-2$/.test(opened[1]), { calls: globalThis.__newCalls, opened });
+const ns = sent[sent.length - 1];
+ok('summary: started-in-24h count, topic count, sellers/hellos/HAF left out', /<b>7<\/b> new threads · <b>6<\/b> with a topic \(6 NEW to you\)/.test(ns.text), ns.text);
+const kb = JSON.stringify(ns.kb);
+ok('one button per topic with its count', kb.includes('Casino / gambling (2)') && kb.includes('PBN / links (1)') && kb.includes('SEO / AEO (1)') && kb.includes('Ads / PPC (1)') && kb.includes('Crypto (1)') && kb.includes('Other (1)') && kb.includes('All with a topic (6)') && kb.includes('nw:casino'), ns.kb);
+sent = []; await bg.__kwTapForTest({ action: 'nw', threadId: 'casino' }, cfg);
+ok('tap Casino: exactly those threads, links, NEW, replies', (sent[0].text.match(/🆕 NEW <a href=/g) || []).length === 2 && /Starting an online casino/.test(sent[0].text) && /Casino \/ gambling \(2/.test(sent[0].text) && !/backlinks|Hire|bumped/.test(sent[0].text), sent[0].text);
+// 8 hours later: only up to where you were last time; seen ones as (1)
+globalThis.__newCalls = 0;
+globalThis.__newPages = [
+  { rows: [L(220, 'Sweepstakes casino legal?', { h: 0.5 }), L(201, 'Starting an online casino, need advice', { rep: 7, h: 1 })], next: true },
+  { rows: [L(221, 'Something older than last check', { h: 2, la: -1 })], next: true }
+];
+bags.local.newCursor = Date.now() + 1;   // pretend the last "new" was just now: page 1 already reaches it
+sent = []; nr = await bg.__newRunForTest(cfg);
+ok('next time: stops as soon as it reaches what you already got (1 page)', globalThis.__newCalls === 1, globalThis.__newCalls);
+sent = []; await bg.__kwTapForTest({ action: 'nw', threadId: 'casino' }, cfg);
+ok('...the casino list: NEW first, the old one as (1) with +4 replies since', /🆕 NEW <a[^>]*>Sweepstakes casino legal\?[\s\S]*\(1\) <a[^>]*>Starting an online casino[\s\S]*7 replies \(\+4 since\)/.test(sent[0].text), sent[0].text);
+globalThis.__newPages = null;
+bags.local.sourcesBackoffUntil = Date.now() + 600000; sent = [];
+nr = await bg.__newRunForTest(cfg);
+ok('"new" never reads during a BHW pause', nr.skipped === 'wall' && /check is up/.test(sent[0].text));
+delete bags.local.sourcesBackoffUntil;
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(0);

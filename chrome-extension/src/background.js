@@ -222,7 +222,7 @@ export async function syncSentPms({ pages = 1 } = {}) {
       // Only charge today's cap for something sent today. Discovering a PM
       // from last week is not a PM sent now, and counting it was spending
       // today's allowance on history.
-      if (String(hit.at || '').slice(0, 10) === new Date().toLocaleDateString('en-CA')) await recordDm();
+      if (localDay(hit.at) === new Date().toLocaleDateString('en-CA')) await recordDm();
       // The card on your phone still offers to send it. Correct it in place so
       // the button is gone and the conversation is one tap away - a tap that
       // can only be refused is worse than no button at all.
@@ -1031,11 +1031,13 @@ export async function settleOldLeads() {
  * you the tap worked and nothing about where you are. Reads the same counters
  * the dashboard meters use, so the two can never disagree.
  */
+/** 1.31: the LOCAL date of a timestamp (an ISO string's first 10 characters are the UTC date). */
+const localDay = (t) => { if (!t) return ''; const d = new Date(t); return isNaN(d) ? '' : d.toLocaleDateString('en-CA'); };
 export async function todayLine(cfg) {
   const r = await getRateState();
   const leads = await getLeads();
   const day = new Date().toLocaleDateString('en-CA');
-  const on = (t) => String(t || '').slice(0, 10) === day;
+  const on = (t) => localDay(t) === day;   // 1.31: your local date, not UTC (00:00-07:00 Bangkok counted as yesterday)
 
   const failed = leads.filter((l) => on(l.pmSentAt || l.decidedAt) && (l.pmError || l.error)).length;
   const waiting = leads.filter((l) => !SILENT_STATUSES.includes(l.status) && !l.pmSent).length;
@@ -1057,7 +1059,7 @@ export async function statusReport(cfg) {
   const r = await getRateState();
   const leads = await getLeads();
   const day = new Date().toLocaleDateString('en-CA');
-  const on = (t) => String(t || '').slice(0, 10) === day;
+  const on = (t) => localDay(t) === day;   // 1.31: your local date, not UTC (00:00-07:00 Bangkok counted as yesterday)
 
   const foundToday = leads.filter((l) => on(l.foundAt)).length;
   const postedToday = leads.filter((l) => l.status === 'POSTED' && on(l.decidedAt || l.postedAt)).length;
@@ -1245,7 +1247,7 @@ export async function sendToday(cfg) {
 
   const leads = await getLeads();
   const day = new Date().toLocaleDateString('en-CA');
-  const on = (t) => String(t || '').slice(0, 10) === day;
+  const on = (t) => localDay(t) === day;   // 1.31: your local date, not UTC (00:00-07:00 Bangkok counted as yesterday)
 
   const posted = leads.filter((l) => l.status === 'POSTED' && on(l.decidedAt || l.postedAt))
     .sort((a, b) => new Date(b.decidedAt || 0) - new Date(a.decidedAt || 0));
@@ -2152,18 +2154,62 @@ async function collectNew({ force = false, pages = 1 } = {}) {
 }
 export const __collectNewForTest = collectNew;
 
-/** 1.28: "new today" - 1 fresh page, then everything saved today, ranked. */
+/**
+ * 1.31: "new" / "new today" - up to 5 pages of BHW's newest list (20-35 s apart), stopping early once a page reaches
+ * activity older than your last "new". Threads started in the last 24 h, sorted into topics; a count summary with one
+ * button per topic, and the tapped topic as a list (same list as keyword search: links, replies, NEW / (n), +k since).
+ */
+const NEW_LAST = 'newLast', NEW_CURSOR = 'newCursor';
 async function sendNewToday(cfg) {
-  await telegram.say(cfg.telegramChatId, '🆕 Reading BHW\'s 2 newest pages of threads…');
-  const r = await collectNew({ force: true, pages: 2 });
+  const chat = cfg.telegramChatId;
+  const until = await radarPaused();
+  if (until) { await telegram.say(chat, `🆕 BHW's check is up, so this waits (next re-check ${new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}). Send "new" again after that, or "resume" if you cleared it.`); return { skipped: 'wall' }; }
+  const budget = await askPagesLeft();
+  const maxPages = Math.min(kws.NEW_PAGES, budget.left);
+  if (maxPages < 1) { await telegram.say(chat, `🆕 Searches used ${niche.ASK_PAGES_PER_HOUR} BHW pages this hour (the safe limit). Send "new" again in ${budget.waitMin} min.`); return { skipped: 'budget' }; }
+  const { [NEW_CURSOR]: cursor = 0 } = await chrome.storage.local.get(NEW_CURSOR);
+  const now = Date.now();
+  const since = now - kws.NEW_WINDOW_H * 3600000;
+  const stopAt = Math.max(cursor, since);
+  await telegram.say(chat, `🆕 Reading BHW's newest threads: up to ${maxPages} pages, slowly (about ${fastRuns ? 0 : 2}-3 min). Counts by topic first, then you pick.`);
+  await jobStart('New threads');
+  const rows = [];
+  let pages = 0, stopped = '', url = NEW_THREADS_URLS[0], base = '';
+  try {
+    for (let p = 1; p <= maxPages && url; p++) {
+      if (p > 1) await new Promise((r) => setTimeout(r, gapMs()));
+      await noteAsk(); pages++;
+      const page = await readInTab(url, extractRadarListing);
+      if (page && page.loggedIn === false) throw new Error('signed out of BHW');
+      if (page.me) await chrome.storage.local.set({ bhwMe: page.me });
+      const got = page.rows || [];
+      rows.push(...got);
+      if (!got.length || page.next === false) break;
+      // Sorted by latest activity: once this page reaches activity older than the last "new" (or 24 h), the rest is older still.
+      const oldest = Math.min(...got.map((r) => new Date(r.lastActivityAt || r.startedAt || 0).getTime()).filter((t) => t > 0));
+      if (isFinite(oldest) && oldest < stopAt) break;
+      if (p === 1) { const u = String(page.url || ''); base = /\/whats-new\/[a-z-]+\/\d+\/?$/.test(u) ? u.replace(/\/?$/, '/') : NEW_THREADS_URLS[0]; }
+      url = `${base}page-${p + 1}`;
+    }
+  } catch (e) {
+    stopped = e.message;
+    if (/blocked/i.test(e.message)) await wall(e.message);
+    await log(`New threads: ${e.message}`, 'error');
+  } finally { await jobEnd(); }
+  if (/signed out/.test(stopped)) { await telegram.say(chat, '🆕 This Chrome is signed out of BHW. Sign in to BHW on the server and send "new" again.'); return { skipped: 'signed out' }; }
+  if (rows.length) { const { [NEW_DAY_KEY]: store = {} } = await chrome.storage.local.get(NEW_DAY_KEY); await chrome.storage.local.set({ [NEW_DAY_KEY]: mergeDay(store, rows) }); }
   const rc = await getRadarCfg();
-  const { [NEW_DAY_KEY]: store = {} } = await chrome.storage.local.get(NEW_DAY_KEY);
-  const tz = zoneOf(cfg);
-  const items = pickToday(Object.values(store), { today: pulse.partsOf(Date.now(), tz).date, dateOf: (iso) => pulse.partsOf(new Date(iso).getTime(), tz).date, muted: rc.muted });
-  const note = r.error ? `\n\n(BHW did not load just now: ${r.error}. This is the saved list.)` : r.skipped === 'wall' ? '\n\n(Reading is paused after a BHW wall. This is the saved list.)' : '';
-  await telegram.say(cfg.telegramChatId, formatToday(items) + note, { html: true });
-  return { sent: items.length };
+  const muted = (rc.muted || []).length ? new RegExp((rc.muted || []).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'i') : null;
+  const { [KW_SHOWN]: shown = {} } = await chrome.storage.local.get(KW_SHOWN);
+  const skipForum = /hire a freelancer|want to buy|introduc|marketplace|for sale|selling|renting|seo - |packages|hosting|proxies|panels|freebies|giveaways/i;
+  const { groups, total } = kws.newGroups(rows, { now, shown, skipForum, skipTitle: [SELLER_TITLE, WELCOME_TITLE, ...(muted ? [muted] : [])] });
+  await chrome.storage.local.set({ [NEW_LAST]: { kw: 'New threads', at: now, groups }, ...(rows.length && !stopped ? { [NEW_CURSOR]: now } : {}) });
+  const note = stopped ? (/blocked/i.test(stopped) ? `Stopped after ${pages} page(s): BHW showed its check - everything pauses and re-checks every 10 min` : `Stopped after ${pages} page(s): ${h(stopped)}`) : '';
+  await telegram.sendCard(chat, kws.formatNewSummary(groups, { total, pages, sinceMs: since, tz: zoneOf(cfg), stopped: note }), kws.newKeyboard(groups));
+  await log(`New threads: ${pages} page(s), ${total} started in 24 h, ${groups.all.length} with a topic`);
+  return { pages, total, topic: groups.all.length };
 }
+export const __newRunForTest = (cfg) => { fastRuns = true; return sendNewToday(cfg); };
 
 let newRead = { at: 0, rows: [] };
 export const __forgetNewReadForTest = () => { newRead = { at: 0, rows: [] }; };   // tests only
@@ -3016,14 +3062,16 @@ async function kwRun(keyword, cfg) {
 /** A button under the summary: send that group's list, then remember what was shown. */
 async function kwTap(ev, cfg) {
   const key = String(ev.threadId || '');
-  const { [KW_LAST]: last } = await chrome.storage.local.get(KW_LAST);
+  const isNew = ev.action === 'nw';
+  const store = isNew ? NEW_LAST : KW_LAST;
+  const { [store]: last } = await chrome.storage.local.get(store);
   if (!last || !last.groups || !last.groups[key]) return 'That search is gone - send the word again.';
-  if (Date.now() - last.at > kws.KW_LAST_HOURS * 3600000) return 'That search is old - send the word again for fresh numbers.';
+  if (Date.now() - last.at > kws.KW_LAST_HOURS * 3600000) return isNew ? 'That list is old - send "new" again for fresh numbers.' : 'That search is old - send the word again for fresh numbers.';
   const { [KW_SHOWN]: shown = {} } = await chrome.storage.local.get(KW_SHOWN);
   const list = kws.order(kws.markSeen(last.groups[key], shown));   // marked again: a list tapped twice shows (1) the second time
-  await telegram.sendCard(cfg.telegramChatId, kws.formatList(last.kw, key, list, { tz: zoneOf(cfg) }), null);
+  await telegram.sendCard(cfg.telegramChatId, kws.formatList(last.kw, key, list, { tz: zoneOf(cfg), label: isNew ? kws.TOPIC_LABELS[key] : '' }), null);
   await chrome.storage.local.set({ [KW_SHOWN]: kws.remember(shown, list.slice(0, kws.KW_LIST_MAX)) });
-  return `${kws.LABELS[key]}: ${list.length}`;
+  return `${isNew ? kws.TOPIC_LABELS[key] : kws.LABELS[key]}: ${list.length}`;
 }
 export const __kwRunForTest = (kw, cfg) => { fastRuns = true; return kwRun(kw, cfg); };
 export const __kwTapForTest = kwTap;
@@ -4042,7 +4090,7 @@ export const GUIDE = [
   '📌 <b>HAF Watcher - code words</b>',
   '',
   '<b>Daily</b>',
-  '<b>new today</b> (or <b>new</b>) - threads started today, most replies first, then views. 🔥 = casino',
+  '<b>new</b> (or <b>new today</b>) - BHW\'s newest threads (max 5 pages, stops at what you already got), last 24 h, counted by topic: Casino / PBN / SEO / Ads / Crypto. Tap a topic for its list. Every ~8 hours is plenty',
   '<b>casino</b> / <b>pbn</b> / <b>peptides</b> / any word - BHW search for that word (newest, 3 pages). Counts first, then tap Buyers / Services / Questions / Low replies. Titles are links; 🆕 NEW or (n) = shown n times before, +k = new replies since. Max 4 an hour',
   '',
   '<b>HAF and Want to Buy</b> (these run on their own)',
@@ -4071,10 +4119,10 @@ async function pinGuide(cfg) {
   return !!id;
 }
 async function guideOnce() {
-  const { guidePinned130 } = await chrome.storage.local.get('guidePinned130');
-  if (guidePinned130) return;
+  const { guidePinned131 } = await chrome.storage.local.get('guidePinned131');
+  if (guidePinned131) return;
   const cfg = await getConfig();
-  if (await pinGuide(cfg)) await chrome.storage.local.set({ guidePinned130: Date.now() });
+  if (await pinGuide(cfg)) await chrome.storage.local.set({ guidePinned131: Date.now() });
 }
 
 const HELP = [
@@ -4107,7 +4155,7 @@ const HELP = [
   '<b>online</b> - how many are on BHW right now and today so far · <b>online now</b> - read it this minute · <b>online quiet</b> / <b>online every</b> - the half-hour message off / on · <b>online on</b> / <b>online off</b>',
   '',
   '<b>Search</b>',
-  '<b>new today</b> (or just <b>new</b>) - every discussion thread started today, most replies first, then views',
+  '<b>new</b> (or <b>new today</b>) - newest threads of the last 24 h (max 5 BHW pages), counted by topic, then tap a topic for its list',
   '<b>casino</b> (any word) - one BHW search for that word: newest threads of the last 30 days, 3 pages, duplicates removed. Counts first, then tap Buyers / Services / Questions / Low replies for the list (title = link, replies, NEW or (n) shown before, +k replies since). Max 4 searches an hour',
   '<b>casino new</b> · <b>casino bump</b> · <b>casino done</b> - only fresh, only bumped, only answered',
   '',
@@ -4441,7 +4489,7 @@ async function sendLog(cfg, n = 15) {
 async function sendStats(cfg) {
   const leads = await getLeads();
   const day = new Date().toLocaleDateString('en-CA');
-  const on = (t) => String(t || '').slice(0, 10) === day;
+  const on = (t) => localDay(t) === day;   // 1.31: your local date, not UTC (00:00-07:00 Bangkok counted as yesterday)
   const today = leads.filter((l) => on(l.foundAt));
   const haf = today.filter((l) => l.kind !== 'thread').length;
   const forums = today.filter((l) => l.kind === 'thread' && String(l.source).startsWith('forum:')).length;
@@ -5159,7 +5207,7 @@ export async function pollTaps() {
     }
 
     // Reply Radar's own two buttons and its "radar ..." words: answered here, never reaching the lead code below.
-    if (ev.kind === 'tap' && ev.action === 'kw') {   // 1.30: keyword search buttons
+    if (ev.kind === 'tap' && (ev.action === 'kw' || ev.action === 'nw')) {   // 1.30 keyword search / 1.31 new-thread topic buttons
       await telegram.ackTap(ev.id, await kwTap(ev, cfg).catch((e) => `Could not do that: ${e.message}`));
       done++;
       continue;

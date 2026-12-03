@@ -123,9 +123,9 @@ export function when(iso, now = Date.now(), tz) {
 }
 
 /** The list for one button: title = link, posted, replies, NEW / (n) + since. */
-export function formatList(kw, key, list, { now = Date.now(), tz } = {}) {
+export function formatList(kw, key, list, { now = Date.now(), tz, label } = {}) {
   const shown = list.slice(0, KW_LIST_MAX);
-  const head = `🔎 <b>${esc(kw)}</b> - ${LABELS[key]} (${list.length}: ${split(list)}), NEW first`;
+  const head = `${label ? '🆕' : '🔎'} <b>${esc(kw)}</b> - ${label || LABELS[key]} (${list.length}: ${split(list)}), NEW first`;
   if (!list.length) return `${head}\n\nNone in this search.`;
   const rows = shown.map((i) => {
     const tag = i.seen ? `(${i.seen})` : '🆕 NEW';
@@ -151,6 +151,54 @@ export function remember(shown, items, now = Date.now()) {
 export function summaryKeyboard(g) {
   const btn = (k) => ({ text: `${LABELS[k]} (${g[k].length})`, callback_data: `kw:${k}` });
   const keys = ['buyers', 'services', 'questions', 'low'].filter((k) => g[k].length);
+  const rows = [];
+  for (let i = 0; i < keys.length; i += 2) rows.push(keys.slice(i, i + 2).map(btn));
+  return rows.length ? { inline_keyboard: rows } : null;
+}
+
+// ------------------------------------------------------------------ 1.31: "new" - new threads by topic
+export const NEW_PAGES = 5;          // never more than 5 pages of BHW's newest list
+export const NEW_WINDOW_H = 24;      // threads started in the last 24 h
+/** Topic buttons, checked in this order (a casino SEO thread is Casino). */
+export const TOPICS = [
+  ['casino', 'Casino / gambling', /\b(casinos?|gambl\w*|igaming|i-gaming|bett?ing|bets|sportsbooks?|bookmakers?|slots?|poker|sweepstakes?|lotter(y|ies))\b/i],
+  ['pbn', 'PBN / links', /\b(pbns?|private blog networks?|expired domains?|aged domains?|backlinks?|link ?building|links for|guest posts?|niche edits?|tier ?[123]|301 redirects?)\b/i],
+  ['seo', 'SEO / AEO', /\b(seo|aeo|geo|serps?|rank(ing|s|ed)?|google (update|core)|core update|index(ing|ed)?|deindex\w*|keywords?|on-?page|local seo|gmb|gbp|ai overviews?|llm)\b/i],
+  ['ads', 'Ads / PPC', /\b(ppc|google ads|adwords|facebook ads|fb ads|meta ads|tiktok ads|bing ads|media buy\w*|ad accounts?|cpa|cpm|cpc|native ads|push (traffic|ads)|pops? traffic|ads?)\b/i],
+  ['crypto', 'Crypto', /\b(crypto\w*|bitcoin|btc|eth(ereum)?|usdt|defi|nfts?|memecoins?|airdrops?|web3|solana)\b/i]
+];
+export const TOPIC_LABELS = Object.fromEntries([...TOPICS.map(([k, l]) => [k, l]), ['other', 'Other'], ['all', 'All with a topic']]);
+export const topicOf = (title) => (TOPICS.find(([, , rx]) => rx.test(String(title || ''))) || ['other'])[0];
+
+/** Listing rows -> { groups, total, kept } : started in the window, no sellers / hellos / boards already watched, no duplicates. */
+export function newGroups(rows, { now = Date.now(), skipForum, skipTitle, shown = {}, windowH = NEW_WINDOW_H } = {}) {
+  const since = now - windowH * 3600000;
+  const fresh = (rows || []).filter((r) => r && r.threadId && r.title && !r.sticky)
+    .filter((r) => new Date(r.startedAt || 0).getTime() >= since)
+    .filter((r) => !(skipForum && skipForum.test(String(r.forum || ''))) && !(skipTitle && skipTitle.some((rx) => rx.test(String(r.title || '')))))
+    .map((r) => ({ threadId: String(r.threadId), url: r.url, title: r.title, author: r.author || '', forum: r.forum || '', at: r.startedAt, replyCount: r.replyCount ?? null, kind: 'thread' }));
+  const { items, dupes } = dedupe(fresh);
+  const marked = markSeen(items, shown);
+  const g = Object.fromEntries([...TOPICS.map(([k]) => [k, []]), ['other', []], ['all', []]]);
+  for (const it of marked) { const k = topicOf(it.title); g[k].push(it); if (k !== 'other') g.all.push(it); }
+  for (const k of Object.keys(g)) g[k] = order(g[k]);
+  return { groups: g, total: items.length, dupes };
+}
+
+export function formatNewSummary(g, { total, pages, sinceMs, tz, stopped = '' } = {}) {
+  const t = sinceMs ? new Intl.DateTimeFormat('en-GB', { timeZone: tz || undefined, hour: '2-digit', minute: '2-digit' }).format(new Date(sinceMs)) : '';
+  const lines = [`🆕 <b>New threads</b> - ${pages} page${pages === 1 ? '' : 's'} of BHW's newest${t ? `, started since ${t} (last ${NEW_WINDOW_H} h)` : ''}`, ''];
+  if (!total) { lines.push('Nothing new with a topic right now.'); return lines.join('\n'); }
+  lines.push(`<b>${total}</b> new threads · <b>${g.all.length}</b> with a topic (${g.all.filter((i) => !i.seen).length} NEW to you)`);
+  lines.push('Sellers, hellos and HAF / WTB (already watched) left out.');
+  if (stopped) lines.push(`⚠️ ${stopped}`);
+  lines.push('', '<b>Pick a topic:</b>');
+  return lines.join('\n');
+}
+
+export function newKeyboard(g) {
+  const keys = [...TOPICS.map(([k]) => k), 'other', 'all'].filter((k) => g[k] && g[k].length);
+  const btn = (k) => ({ text: `${TOPIC_LABELS[k]} (${g[k].length})`, callback_data: `nw:${k}` });
   const rows = [];
   for (let i = 0; i < keys.length; i += 2) rows.push(keys.slice(i, i + 2).map(btn));
   return rows.length ? { inline_keyboard: rows } : null;

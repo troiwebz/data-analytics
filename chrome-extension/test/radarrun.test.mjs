@@ -316,9 +316,9 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
   ok('due again after 10 minutes', r.ok === true);
   bags.local.radarCfg = { ...bags.local.radarCfg, newQuiet: true };
   tg = []; const out0 = await say('new today');
-  ok('1.28 "new today" answers from the saved list, ranked', /New today/.test(out0), out0);
+  ok('1.31 "new today" reads the newest list and answers with topic counts', /New threads/.test(out0) && /Pick a topic|Nothing new with a topic/.test(out0), out0);
   const out1 = await say('new');
-  ok('1.28.1 plain "new" is the same as "new today", not a search', /New today/.test(out1) && !/Searching BHW/.test(out1), out1);
+  ok('1.31 plain "new" is the same as "new today", not a search', /New threads/.test(out1) && !/Searching BHW/.test(out1), out1);
   tg = []; await say('guide');
   ok('1.28.1 "guide" sends the code words and pins them', tg.some((m) => m.method === 'sendMessage' && /code words/.test(m.text || '')) && tg.some((m) => m.method === 'pinChatMessage'), tg.map((m) => m.method));
   tg = []; r = await bg.runRadar({ fast: true });
@@ -326,7 +326,8 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
   ok('the hourly batch never repeats what the new-thread watch already sent', !/account got limited|Casino traffic from push|casino offers for Bing/.test(hourly));
   globalThis.__newRows = [NR(7006, 'VCC for Google Ads in 2026?')]; tg = []; opened.length = 0;
   r = await bg.radarNewTick({ force: true });
-  ok('titles are tap-to-open links; no raw URL in the message', r.sent === 1 && /<a href="https:\/\/www\.blackhatworld\.com\/seo\/n\.7006\/">VCC for Google Ads/.test(tg[0].text) && !/^https:\/\//m.test(tg[0].text), tg[0]?.text);
+  { const msg = tg.find((m) => m.method === 'sendMessage') || {};   // a background setMyShortDescription can land first
+    ok('titles are tap-to-open links; no raw URL in the message', r.sent === 1 && /<a href="https:\/\/www\.blackhatworld\.com\/seo\/n\.7006\/">VCC for Google Ads/.test(msg.text || '') && !/^https:\/\//m.test(msg.text || ''), msg.text); }
   let out = await say('new threads off');
   ok('"new threads off" switches the watch off', bags.local.radarCfg.newWatch === false && /is OFF/.test(out));
   tg = []; r = await bg.radarNewTick();
