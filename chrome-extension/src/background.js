@@ -4146,11 +4146,15 @@ async function pinGuide(cfg) {
   if (id) await chrome.storage.local.set({ guidePinnedAt: Date.now(), guideMsgId: id });
   return !!id;
 }
-async function guideOnce() {
-  const { guidePinned132 } = await chrome.storage.local.get('guidePinned131');
-  if (guidePinned132) return;
+/** 1.32.1: the code words go out (and get pinned) only when their TEXT changed - never on a restart or an update that left them alone. */
+const guideHash = (t) => { let x = 0; for (const ch of String(t)) x = (Math.imul(x, 31) + ch.codePointAt(0)) | 0; return String(x); };
+export async function guideOnce() {
+  const want = guideHash(GUIDE);
+  const { guideTextHash } = await chrome.storage.local.get('guideTextHash');
+  if (guideTextHash === want) return { skipped: 'same text' };
   const cfg = await getConfig();
-  if (await pinGuide(cfg)) await chrome.storage.local.set({ guidePinned132: Date.now() });
+  if (await pinGuide(cfg)) { await chrome.storage.local.set({ guideTextHash: want }); return { sent: true }; }
+  return { skipped: 'telegram not ready' };
 }
 
 const HELP = [

@@ -59,5 +59,15 @@ delete bags.local.announcedVersion; sent = []; r = await bg.announceUpdate();
 ok('first time ever: "updated to 1.31.3" with the latest changes (max 5)', /updated to 1\.31\.3/.test(sent[0]) && (sent[0].match(/^• /gm) || []).length === 5, sent[0]);
 bags.local.announcedVersion = '1.32.0'; sent = []; r = await bg.announceUpdate();
 ok('going back to an older version is not announced as an update', r.skipped === 'older' && !sent.length);
+
+// 1.32.1: the code words only when their text changed
+sent = []; delete bags.local.guideTextHash;
+let g1 = await bg.guideOnce();
+ok('first time: the code words are sent and pinned once', g1.sent === true && sent.filter((t) => /code words/.test(t)).length === 1, sent);
+sent = []; for (let i = 0; i < 5; i++) await bg.guideOnce();
+ok('every later minute / restart / update with the same text: nothing sent', !sent.some((t) => /code words/.test(t)), sent);
+bags.local.guideTextHash = 'old-text'; sent = [];
+g1 = await bg.guideOnce();
+ok('when the text changes: sent once again', g1.sent === true && sent.filter((t) => /code words/.test(t)).length === 1);
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(0);

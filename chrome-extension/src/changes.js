@@ -1,6 +1,7 @@
 // 1.31.3: one line per version - sent to Telegram after an update lands ("✅ updated 1.31.2 -> 1.31.3").
 // Add the new version's line here with every release.
 export const CHANGES = {
+  '1.32.1': 'The code words are sent and pinned only when their text changes (they were re-sent on every restart).',
   '1.32.0': '"keywords": 10 niche categories + Buyer phrases, tap a category for its 10 keywords, tap a keyword to search it.',
   '1.31.3': 'Telegram tells you after every update: the version and what changed.',
   '1.31.2': 'Lists keep every link; pages, replies a day, growth since last look and 🔥 going hot; only the newest guide stays pinned.',
