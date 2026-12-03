@@ -157,7 +157,7 @@ export function summaryKeyboard(g) {
 }
 
 // ------------------------------------------------------------------ 1.31: "new" - new threads by topic
-export const NEW_PAGES = 5;          // never more than 5 pages of BHW's newest list
+export const NEW_PAGES = 10;         // 1.31.1: never more than 10 pages of BHW's newest list
 export const NEW_WINDOW_H = 24;      // threads started in the last 24 h
 /** Topic buttons, checked in this order (a casino SEO thread is Casino). */
 export const TOPICS = [

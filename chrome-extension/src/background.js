@@ -4090,8 +4090,8 @@ export const GUIDE = [
   '📌 <b>HAF Watcher - code words</b>',
   '',
   '<b>Daily</b>',
-  '<b>new</b> (or <b>new today</b>) - BHW\'s newest threads (max 5 pages, stops at what you already got), last 24 h, counted by topic: Casino / PBN / SEO / Ads / Crypto. Tap a topic for its list. Every ~8 hours is plenty',
-  '<b>casino</b> / <b>pbn</b> / <b>peptides</b> / any word - BHW search for that word (newest, 3 pages). Counts first, then tap Buyers / Services / Questions / Low replies. Titles are links; 🆕 NEW or (n) = shown n times before, +k = new replies since. Max 4 an hour',
+  '<b>new</b> (or <b>new today</b>) - BHW\'s newest threads (max 10 pages, stops at what you already got), last 24 h, counted by topic: Casino / PBN / SEO / Ads / Crypto. Tap a topic for its list. Every ~8 hours is plenty',
+  '<b>casino</b> / <b>pbn</b> / <b>peptides</b> / any word - BHW search for that word (newest, 3 pages). Counts first, then tap Buyers / Services / Questions / Low replies. Titles are links; 🆕 NEW or (n) = shown n times before, +k = new replies since. Max 5 an hour',
   '',
   '<b>HAF and Want to Buy</b> (these run on their own)',
   '<b>haf</b> / <b>haf 24</b> - HAF threads with no DM and no reply yet',
@@ -4119,10 +4119,10 @@ async function pinGuide(cfg) {
   return !!id;
 }
 async function guideOnce() {
-  const { guidePinned131 } = await chrome.storage.local.get('guidePinned131');
-  if (guidePinned131) return;
+  const { guidePinned1311 } = await chrome.storage.local.get('guidePinned131');
+  if (guidePinned1311) return;
   const cfg = await getConfig();
-  if (await pinGuide(cfg)) await chrome.storage.local.set({ guidePinned131: Date.now() });
+  if (await pinGuide(cfg)) await chrome.storage.local.set({ guidePinned1311: Date.now() });
 }
 
 const HELP = [
@@ -4155,8 +4155,8 @@ const HELP = [
   '<b>online</b> - how many are on BHW right now and today so far · <b>online now</b> - read it this minute · <b>online quiet</b> / <b>online every</b> - the half-hour message off / on · <b>online on</b> / <b>online off</b>',
   '',
   '<b>Search</b>',
-  '<b>new</b> (or <b>new today</b>) - newest threads of the last 24 h (max 5 BHW pages), counted by topic, then tap a topic for its list',
-  '<b>casino</b> (any word) - one BHW search for that word: newest threads of the last 30 days, 3 pages, duplicates removed. Counts first, then tap Buyers / Services / Questions / Low replies for the list (title = link, replies, NEW or (n) shown before, +k replies since). Max 4 searches an hour',
+  '<b>new</b> (or <b>new today</b>) - newest threads of the last 24 h (max 10 BHW pages, stops at what you already got), counted by topic, then tap a topic for its list',
+  '<b>casino</b> (any word) - one BHW search for that word: newest threads of the last 30 days, 3 pages, duplicates removed. Counts first, then tap Buyers / Services / Questions / Low replies for the list (title = link, replies, NEW or (n) shown before, +k replies since). Max 5 searches an hour',
   '<b>casino new</b> · <b>casino bump</b> · <b>casino done</b> - only fresh, only bumped, only answered',
   '',
   '<b>What is watched</b>',

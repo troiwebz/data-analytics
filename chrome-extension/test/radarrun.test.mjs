@@ -268,9 +268,9 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
   ok('"next reset" is still HAF\'s too', !/🔎/.test(out));
   out = await say('radar help');
   ok('"radar help" lists every word you can send', /next casino/.test(out) && /mute/.test(out));
-  bags.local.askReads = Array.from({ length: 12 }, () => Date.now()); opened.length = 0;
+  bags.local.askReads = Array.from({ length: 15 }, () => Date.now()); opened.length = 0;
   out = await say('next crypto');
-  ok('1.29 page budget: 12 request pages in an hour, the 13th waits, with the time', /used 12 BHW pages this hour/.test(out) && !opened.length, out.slice(0, 160));
+  ok('1.31.1 page budget: 15 request pages in an hour, the 16th waits, with the time', /used 15 BHW pages this hour/.test(out) && !opened.length, out.slice(0, 160));
   bags.local.askReads = []; delete bags.local.kwShown; globalThis.__signedOut = true; tg = [];
   out = await say('next casino');
   ok('signed out of BHW: says so plainly', /signed out of BHW/.test(out), out.slice(0, 200));
@@ -280,7 +280,7 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
   ok('1.29 "compare casino": a score table for A, B, C, D, a winner, then the combined list', /🧪 <b>compare casino<\/b>/.test(out) && /A · title search/.test(out) && /B · word family/.test(out) && /C · board pages/.test(out) && /D · already read today/.test(out) && /🏆 Best for "casino"/.test(out) && tg.some((m) => m.reply_markup && /🆕 <b>FRESH<\/b>/.test(m.text)), out.slice(0, 600));
   ok('compare stays inside 10 pages and saves the scores', opened.length <= 10 && !!bags.local.nicheScores?.casino?.winner, { n: opened.length, s: bags.local.nicheScores });
   out = await say('status');
-  ok('"status" shows BHW pages this hour and the request budget', /BHW pages this hour: \d+ \(your requests: \d+ of 12\)/.test(out), out.slice(0, 200));
+  ok('"status" shows BHW pages this hour and the request budget', /BHW pages this hour: \d+ \(your requests: \d+ of 15\)/.test(out), out.slice(0, 200));
   bags.local.askReads = [];
   bags.local.radarBackoffUntil = Date.now() + 2 * 3600000; tg = []; opened.length = 0;
   out = await say('casino');

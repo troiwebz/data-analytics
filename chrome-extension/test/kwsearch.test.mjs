@@ -106,7 +106,7 @@ ok('second search: summary says what is NEW and what was seen', /Buyers.*<b>2<\/
 sent = []; await bg.__kwTapForTest({ threadId: 'buyers' }, cfg);
 ok('...list: NEW on top, the old one as (1) with +4 replies since', /🆕 NEW <a[^>]*>Need casino affiliate manager[\s\S]*\(1\) <a[^>]*>Need SEO for new casino site[\s\S]*6 replies \(\+4 since\)/.test(sent[0].text), sent[0].text);
 // budget: 12 pages/hour -> 4 searches
-bags.local.askReads = Array.from({ length: 11 }, () => Date.now());
+bags.local.askReads = Array.from({ length: 13 }, () => Date.now());
 sent = []; globalThis.__searchCalls = 0; await bg.__kwRunForTest('pbn', cfg);
 ok('over the hourly page budget -> refused with a wait time, nothing read', globalThis.__searchCalls === 0 && /safe limit/.test(sent[0].text), sent);
 bags.local.askReads = [];
@@ -156,6 +156,13 @@ ok('next time: stops as soon as it reaches what you already got (1 page)', globa
 sent = []; await bg.__kwTapForTest({ action: 'nw', threadId: 'casino' }, cfg);
 ok('...the casino list: NEW first, the old one as (1) with +4 replies since', /🆕 NEW <a[^>]*>Sweepstakes casino legal\?[\s\S]*\(1\) <a[^>]*>Starting an online casino[\s\S]*7 replies \(\+4 since\)/.test(sent[0].text), sent[0].text);
 globalThis.__newPages = null;
+
+// 1.31.1: busy forum - activity stays recent on every page: stops at 10 pages, never more
+bags.local.askReads = []; delete bags.local.newCursor; globalThis.__newCalls = 0;
+globalThis.__newPages = Array.from({ length: 12 }, (_, i) => ({ rows: [L(400 + i, `Casino thread ${i}`, { h: 0.5 + i * 0.1 })], next: true }));
+sent = []; await bg.__newRunForTest(cfg);
+ok('"new" reads at most 10 pages, even on a very busy day', globalThis.__newCalls === 10, globalThis.__newCalls);
+globalThis.__newPages = null; bags.local.askReads = [];
 bags.local.sourcesBackoffUntil = Date.now() + 600000; sent = [];
 nr = await bg.__newRunForTest(cfg);
 ok('"new" never reads during a BHW pause', nr.skipped === 'wall' && /check is up/.test(sent[0].text));

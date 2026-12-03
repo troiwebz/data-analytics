@@ -16,7 +16,7 @@ export const FRESH_MAX = 5;
 export const BUMPED_MAX = 10;
 export const MAX_THREAD_PAGES = 2;          // a thread longer than 2 pages is left out (a long-running chat, not a question)
 export const PAGES_PER_ASK = 8;             // one "casino": at most 8 BHW pages
-export const ASK_PAGES_PER_HOUR = 12;       // all your requests together, per rolling hour (HAF is separate and always first)
+export const ASK_PAGES_PER_HOUR = 15;       // all your requests together, per rolling hour (HAF is separate and always first)
 export const COMPARE_PAGES = 10;
 export const SEARCH_DAYS = 30;
 
