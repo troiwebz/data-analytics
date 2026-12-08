@@ -201,20 +201,26 @@ export const PAGES_PER_HOUR = 24;
 export const MIN_GAP_MS = 40000;
 const IN_NODE = !!(globalThis.process && globalThis.process.versions && globalThis.process.versions.node);   // test runs: no waiting unless a test asks
 let gapMs = IN_NODE ? 0 : MIN_GAP_MS, gapJitter = IN_NODE ? 0 : 20000, hourCap = IN_NODE ? 10000 : PAGES_PER_HOUR;
-export function __politeForTest({ gap = 0, jitter = 0, cap = 10000 } = {}) { gapMs = gap; gapJitter = jitter; hourCap = cap; lastLoadAt = 0; }
+export function __politeForTest({ gap = 0, jitter = 0, cap = 10000, userGap = 0 } = {}) { gapMs = gap; gapJitter = jitter; hourCap = cap; userGapMs = userGap; userJitter = 0; lastLoadAt = 0; }
 export async function pagesLeftThisHour(now = Date.now()) { return Math.max(0, hourCap - await readsLastHour(now)); }
 let lastLoadAt = 0;
-async function politeSlot() {
-  if (await readsLastHour() >= hourCap) throw new Error(`hour limit: ${hourCap} BHW pages in the last hour - waiting`);
+/* 1.32.6: lanes. 'pm' (sending a PM, reading your inbox to prove it went) never waits and is never refused.
+ * 'user' (a search you asked for) is never refused either and only keeps a short gap. Background readers keep the
+ * full limit - and because your pages count toward it, they step back after you search. */
+export const USER_GAP_MS = 12000;
+let userGapMs = IN_NODE ? 0 : USER_GAP_MS, userJitter = IN_NODE ? 0 : 8000;
+async function politeSlot(lane = '') {
+  if (lane === 'pm') { lastLoadAt = Date.now(); return; }
+  if (lane !== 'user' && await readsLastHour() >= hourCap) throw new Error(`hour limit: ${hourCap} BHW pages in the last hour - waiting`);
   let last = lastLoadAt;
   try { const { bhwReads = [] } = await chrome.storage.local.get('bhwReads'); if (bhwReads.length) last = Math.max(last, bhwReads[bhwReads.length - 1]); } catch { /* fine */ }
-  const span = gapMs + Math.random() * gapJitter;
+  const span = lane === 'user' ? userGapMs + Math.random() * userJitter : gapMs + Math.random() * gapJitter;
   const wait = Math.min(span, last + span - Date.now());   // never longer than one gap, even if the clock jumps
   if (wait > 0) await sleep(wait);
   lastLoadAt = Date.now();
 }
-export async function readInTab(url, func, { settleMs, args = [] } = {}) {
-  await politeSlot();
+export async function readInTab(url, func, { settleMs, args = [], lane = '' } = {}) {
+  await politeSlot(lane);
   await noteRead();
   const tab = await chrome.tabs.create({ url, active: false });
   let keepOpen = false, front = null;

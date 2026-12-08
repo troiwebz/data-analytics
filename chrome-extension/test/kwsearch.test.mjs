@@ -145,10 +145,10 @@ sent = []; await bg.__kwRunForTest('casino', cfg);
 ok('second search: summary says what is NEW and what was seen', /Buyers.*<b>2<\/b> - 1 NEW, 1 seen before/.test(sent[sent.length - 1].text), sent[sent.length - 1].text);
 sent = []; await bg.__kwTapForTest({ threadId: 'buyers' }, cfg);
 ok('...list: NEW on top, the old one as (1) with +4 replies since', /🆕 NEW <a[^>]*>Need casino affiliate manager[\s\S]*\(1\) <a[^>]*>Need SEO for new casino site[\s\S]*6 replies \(\+4 since\)/.test(sent[0].text), sent[0].text);
-// budget: 12 pages/hour -> 4 searches
-bags.local.askReads = Array.from({ length: 13 }, () => Date.now());
+// 1.32.6: no search cap - even after many searches this hour, your search still runs
+bags.local.askReads = Array.from({ length: 30 }, () => Date.now());
 sent = []; globalThis.__searchCalls = 0; await bg.__kwRunForTest('pbn', cfg);
-ok('over the hourly page budget -> refused with a wait time, nothing read', globalThis.__searchCalls === 0 && /safe limit/.test(sent[0].text), sent);
+ok('many searches this hour -> still searches, never "send it again in N min"', globalThis.__searchCalls > 0 && !/safe limit/.test(JSON.stringify(sent)), sent);
 bags.local.askReads = [];
 // pause
 bags.local.sourcesBackoffUntil = Date.now() + 600000; sent = []; globalThis.__searchCalls = 0;

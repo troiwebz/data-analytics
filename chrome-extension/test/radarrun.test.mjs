@@ -270,7 +270,7 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
   ok('"radar help" lists every word you can send', /next casino/.test(out) && /mute/.test(out));
   bags.local.askReads = Array.from({ length: 15 }, () => Date.now()); opened.length = 0;
   out = await say('next crypto');
-  ok('1.31.1 page budget: 15 request pages in an hour, the 16th waits, with the time', /used 15 BHW pages this hour/.test(out) && !opened.length, out.slice(0, 160));
+  ok('1.32.6 no request cap: after 15 pages in an hour, the next search still runs', !/BHW pages this hour/.test(out) && opened.length > 0, out.slice(0, 160));
   bags.local.askReads = []; delete bags.local.kwShown; globalThis.__signedOut = true; tg = [];
   out = await say('next casino');
   ok('signed out of BHW: says so plainly', /signed out of BHW/.test(out), out.slice(0, 200));

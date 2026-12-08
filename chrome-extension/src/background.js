@@ -36,7 +36,7 @@ import * as kws from './kwsearch.js';
 import * as kwl from './keywords.js';
 import { updateText, newer as versionNewer } from './changes.js';
 // The inbox is fetched; when Cloudflare answers the fetch with its check page, it is read in a real tab instead.
-setPageReader(async (url) => { try { const r = await readInTab(url, pageHtml); return r && r.html; } catch { return ''; } });
+setPageReader(async (url) => { try { const r = await readInTab(url, pageHtml, { lane: 'pm' }); return r && r.html; } catch { return ''; } });   // 1.32.6: your inbox (PM proof) never waits
 import { pushLeads, fetchApproved, reportResult, fetchRecent } from './sync.js';
 import * as telegram from './telegram.js';
 import { alive, held } from './alive.js';
@@ -2207,7 +2207,7 @@ async function sendNewToday(cfg) {
     for (let p = 1; p <= maxPages && url; p++) {
       if (p > 1) await new Promise((r) => setTimeout(r, gapMs()));
       await noteAsk(); pages++;
-      const page = await readInTab(url, extractRadarListing);
+      const page = await readInTab(url, extractRadarListing, { lane: 'user' });
       if (page && page.loggedIn === false) throw new Error('signed out of BHW');
       if (page.me) await chrome.storage.local.set({ bhwMe: page.me });
       const got = page.rows || [];
@@ -2882,7 +2882,7 @@ async function briefCommand(n, cfg) {
   if (await radarPaused()) { await telegram.say(cfg.telegramChatId, 'BHW showed a wall recently; try again in a while.'); return; }
   { const c = await radarClaudeOk(); if (!c.ok) { await telegram.say(cfg.telegramChatId, `Claude's remaining budget today ($${Number(c.remaining || 0).toFixed(2)}) is kept for HAF's screen. Briefs come back tomorrow, or raise the limit in Settings.`); return; } }
   try {
-    const first = await readInTab(q.url, extractThread);
+    const first = await readInTab(q.url, extractThread, { lane: 'user' });
     let replies = first.replies || [];
     const pagesIn = Math.ceil(((Number(q.replyCount) || 0) + 1) / 20);
     if (pagesIn > 1) { const lastPage = await readInTab(`${q.url}page-${pagesIn}`, extractThread); replies = [...replies.slice(0, 4), { author: lastPage.firstAuthor, text: lastPage.body }, ...(lastPage.replies || [])]; }
@@ -3067,7 +3067,7 @@ async function kwRun(keyword, cfg) {
     for (let p = 1; p <= kws.KW_PAGES && url; p++) {
       if (p > 1) await new Promise((r) => setTimeout(r, gapMs()));
       await noteAsk(); pages++;
-      const page = await readInTab(url, extractRadarSearch);
+      const page = await readInTab(url, extractRadarSearch, { lane: 'user' });
       if (page && page.loggedIn === false) throw new Error('signed out of BHW');
       rows.push(...(page.rows || []));
       if (!page.next || !(page.rows || []).length) break;
@@ -3111,17 +3111,10 @@ export const __kwTapForTest = kwTap;
 
 const NICHE_SHOWN = 'nicheShown', ASK_LOG = 'askReads';
 const gapMs = () => (fastRuns ? 0 : 20000 + Math.random() * 15000);   // 20-35 s between any two pages: a person reading, never a burst
-async function askPagesLeft(now = Date.now()) {
-  const { [ASK_LOG]: log0 = [] } = await chrome.storage.local.get(ASK_LOG);
-  const hour = log0.filter((t) => now - t < 3600000);
-  const own = niche.ASK_PAGES_PER_HOUR - hour.length;
-  const all = await pagesLeftThisHour(now);   // 1.32.5: your requests also fit inside the one limit for every BHW page
-  if (all < own) {
-    const { bhwReads = [] } = await chrome.storage.local.get('bhwReads');
-    const h = bhwReads.filter((t) => now - t < 3600000);
-    return { left: all, waitMin: h.length ? Math.max(1, Math.ceil((Math.min(...h) + 3600000 - now) / 60000)) : 1 };
-  }
-  return { left: own, waitMin: hour.length ? Math.ceil((Math.min(...hour) + 3600000 - now) / 60000) : 0 };
+async function askPagesLeft() {
+  // 1.32.6: your requests are never refused - you search whenever you want. They still count toward the one hourly
+  // total, so HAF and Want to Buy step back afterwards to keep BHW's checks away.
+  return { left: 1000, waitMin: 0 };
 }
 async function noteAsk() {
   const { [ASK_LOG]: log0 = [] } = await chrome.storage.local.get(ASK_LOG);
@@ -3185,7 +3178,7 @@ async function nicheRun(keyword, cfg, { compare = false } = {}) {
       if (read >= maxPages) return null;
       if (read) await new Promise((r) => setTimeout(r, gapMs()));
       await noteAsk(); read++; pagesBy[m]++;
-      const page = await readInTab(url, func);
+      const page = await readInTab(url, func, { lane: 'user' });
       if (page && page.loggedIn === false) throw new Error('signed out of BHW');
       if (after) after(page);
       return page;
@@ -6259,7 +6252,15 @@ async function holdNotice(cfg, kind, text) {
   await telegram.say(cfg.telegramChatId, text).catch(() => {});
 }
 
+// 1.32.6: one run at a time. A send (PM + inbox proof) can take longer than the 1-minute tick; a second run
+// started meanwhile found the PM "already sending" and reported it as a failure - two alarming alerts for a PM that went.
+let autoQueueBusy = false;
 export async function runAutoQueue() {
+  if (autoQueueBusy) return { skipped: 'busy' };
+  autoQueueBusy = true;
+  try { return await runAutoQueueOnce(); } finally { autoQueueBusy = false; }
+}
+async function runAutoQueueOnce() {
   const cfg = await getConfig();
   // Anything from the last day that has not been judged yet - a thread found
   // while Claude was unavailable, or the backlog after Settings switched it on.
@@ -6355,6 +6356,9 @@ export async function runAutoQueue() {
     }
 
     const r = await sendDm(lead, cfg, { mode: 'send' });
+    // Another path (a tap on the card) is sending this very PM right now: not a failure - it settles itself.
+    if (r?.blocked && /^already sending/.test(r?.error || '')) { await log(`auto mode: "${lead.title}" is being sent by another path - leaving it to finish`); continue; }
+    if (r?.blocked && /^already sent/.test(r?.error || '')) { await updateLead(lead.threadId, { autoSendAt: 0, autoSendBlocked: '' }); continue; }
     const sent = !!(r?.ok && r?.sent);
     await updateLead(lead.threadId, sent
       ? { autoSendAt: 0, autoSentAt: new Date().toISOString(), autoSendBlocked: '', autoTest: false }
