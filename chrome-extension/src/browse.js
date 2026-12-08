@@ -191,7 +191,30 @@ export function needsHumanTick() {
   const b = String((document.body && (document.body.innerText || document.body.textContent)) || '').slice(0, 3000);
   return /verify you are human|complete the action below|completing the action below/i.test(b);
 }
+/**
+ * 1.32.5: ONE limit for every BHW page, whoever asks. Captchas came back every few minutes because the readers
+ * (HAF, Want to Buy, thread reads, searches, inbox) each kept their own small budget and together made ~45 pages
+ * an hour, sometimes seconds apart. Now: at most PAGES_PER_HOUR in any 60 minutes, and never two page loads
+ * closer than MIN_GAP_MS. A read over the limit throws 'hour limit' (never 'blocked', so it does not pause anything).
+ */
+export const PAGES_PER_HOUR = 24;
+export const MIN_GAP_MS = 40000;
+const IN_NODE = !!(globalThis.process && globalThis.process.versions && globalThis.process.versions.node);   // test runs: no waiting unless a test asks
+let gapMs = IN_NODE ? 0 : MIN_GAP_MS, gapJitter = IN_NODE ? 0 : 20000, hourCap = IN_NODE ? 10000 : PAGES_PER_HOUR;
+export function __politeForTest({ gap = 0, jitter = 0, cap = 10000 } = {}) { gapMs = gap; gapJitter = jitter; hourCap = cap; lastLoadAt = 0; }
+export async function pagesLeftThisHour(now = Date.now()) { return Math.max(0, hourCap - await readsLastHour(now)); }
+let lastLoadAt = 0;
+async function politeSlot() {
+  if (await readsLastHour() >= hourCap) throw new Error(`hour limit: ${hourCap} BHW pages in the last hour - waiting`);
+  let last = lastLoadAt;
+  try { const { bhwReads = [] } = await chrome.storage.local.get('bhwReads'); if (bhwReads.length) last = Math.max(last, bhwReads[bhwReads.length - 1]); } catch { /* fine */ }
+  const span = gapMs + Math.random() * gapJitter;
+  const wait = Math.min(span, last + span - Date.now());   // never longer than one gap, even if the clock jumps
+  if (wait > 0) await sleep(wait);
+  lastLoadAt = Date.now();
+}
 export async function readInTab(url, func, { settleMs, args = [] } = {}) {
+  await politeSlot();
   await noteRead();
   const tab = await chrome.tabs.create({ url, active: false });
   let keepOpen = false, front = null;

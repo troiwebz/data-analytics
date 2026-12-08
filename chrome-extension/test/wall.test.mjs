@@ -56,10 +56,10 @@ const read = () => bg.hafQuickTick({ force: true, wait: false }).catch((e) => ({
 globalThis.__mode = 'check'; sent = [];
 await read();
 const until1 = bags.local.sourcesBackoffUntil || 0;
-ok('BHW\'s check pauses everything for 10 minutes (not 30, not doubling)', until1 - Date.now() > 9 * 60000 && until1 - Date.now() <= 10 * 60000, (until1 - Date.now()) / 60000);
+ok('1.32.5: the first check pauses everything for 15 minutes', until1 - Date.now() > 14 * 60000 && until1 - Date.now() <= 15 * 60000, (until1 - Date.now()) / 60000);
 ok('the check tab is brought to the front while Cloudflare runs its own check', activated.length >= 1);
 ok('the check tab is left open for you, and remembered', !!bags.local.bhwCheckTab && tabState[bags.local.bhwCheckTab] === 'check');
-ok('Telegram is told once, with the next re-check time', sent.length === 1 && /re-check with one page every 10 minutes/.test(sent[0]), sent);
+ok('Telegram is told once, with the next re-check time', sent.length === 1 && /paused for 15 min/.test(sent[0]) && /Check #1 today/.test(sent[0]), sent);
 
 // --- nothing else reads while paused ------------------------------------------------------------------------
 opened.length = 0; inboxFetches = 0;
@@ -78,22 +78,22 @@ tabState[id] = 'bhw';
 r = await bg.wallTabTick();
 ok('the tab shows BHW again -> pause lifted at once', r.cleared === true && !bags.local.sourcesBackoffUntil && !bags.local.bhwCheckTab, r);
 ok('...with no new page load, the tab closed, and Telegram told', !opened.length && removed.includes(id) && sent.some((t) => /cleared - reading again/.test(t)), { opened, sent });
-ok('...and HAF goes back to 3 min after 20 min at the slow pace', bags.local.hafSlowUntil - Date.now() <= 20 * 60000 && bags.local.hafSlowUntil - Date.now() > 19 * 60000);
+ok('1.32.5: ...and HAF stays at the slow pace for 2 hours', bags.local.hafSlowUntil - Date.now() <= 120 * 60000 && bags.local.hafSlowUntil - Date.now() > 119 * 60000);
 
 // --- still blocked on every re-check: 10 min each time, never 4 hours; a hint at 30 min ---------------------
 delete bags.local.sourcesBackoffStrikes; delete bags.local.watch_bhwWall; sent = [];
 for (let k = 0; k < 4; k++) { delete bags.local.sourcesBackoffUntil; globalThis.__mode = 'tick'; await read(); }
 const left = (bags.local.sourcesBackoffUntil || 0) - Date.now();
-ok('4th check in a row still pauses only 10 minutes', left > 9 * 60000 && left <= 10 * 60000, left / 60000);
+ok('1.32.5: 4th check in a row waits 120 minutes (15, 30, 60, 120 - no knocking every 10 min)', left > 119 * 60000 && left <= 120 * 60000, left / 60000);
 ok('only one check tab is ever kept open', Object.values(tabState).filter((s) => s !== 'bhw').length <= 2);
-ok('a human-tick check says so, and after 30 min the server-not-phone hint goes once', sent.some((t) => /human tick/.test(t)) && sent.filter((t) => /not cleared for 30 minutes/.test(t)).length === 1, sent);
+ok('a human-tick check says so, and after 30 min the server-not-phone hint goes once', sent.some((t) => /human tick/.test(t)) && sent.filter((t) => /not cleared after 3 tries/.test(t)).length === 1, sent);
 
 // --- "resume" clears everything ------------------------------------------------------------------------------
 globalThis.__mode = 'ok';
 const { takeHuntCommand } = bg;
 if (takeHuntCommand) {
   sent = []; await takeHuntCommand({ kind: 'reply', body: 'resume' }, await (await import('../src/config.js')).getConfig()).catch(() => {});
-  ok('"resume" lifts the pause and says HAF goes back to every 3 min', !bags.local.sourcesBackoffUntil && sent.some((t) => /every 3 min/.test(t)), sent);
+  ok('"resume" lifts the pause and says HAF goes back to every 6 min', !bags.local.sourcesBackoffUntil && sent.some((t) => /every 6 min/.test(t)), sent);
 }
 
 // --- unread badge: once per new message, not on every HAF read ----------------------------------------------

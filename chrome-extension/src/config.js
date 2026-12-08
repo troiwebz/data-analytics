@@ -132,10 +132,10 @@ export const DEFAULT_CONFIG = {
   indexDays: 7,                // how long the search index remembers a thread
   // 1.26: page 1 of Hire a Freelancer about every minute, on its own, so a new thread reaches you while it still has
   // 0-4 replies; a loud alert with the public reply ready, and the reply typed into a background tab (not sent).
-  hafQuick: true, hafQuickSeconds: 180, firstFiveAlert: true, firstFiveStage: true, firstFiveMaxReplies: 4,
+  hafQuick: true, hafQuickSeconds: 360, firstFiveAlert: true, firstFiveStage: true, firstFiveMaxReplies: 4,
   // 1.26.2: one server IP must read like a person. Slow pace (seconds) at night and for an hour after a BHW wall;
   // the watched "Other sources" boards are not read by the automatic check (the dashboard button still reads them).
-  hafSlowSeconds: 480, quietStart: '01:00', quietEnd: '07:00', otherSourcesOn: false,
+  hafSlowSeconds: 600, quietStart: '01:00', quietEnd: '07:00', otherSourcesOn: false,
   pollMinutes: 15,              // how often to check (tabs mode: one What's-new page per check)
   jitterSeconds: 150,          // plus 0-150 s at random, so checks are never on the clock
   approvalPollMinutes: 1,      // how often to ask Apps Script for approvals
@@ -956,8 +956,8 @@ export async function migrateConfig() {
   if (v < 39) {
     // 1.29.2: BHW kept showing its check - read much less. HAF every 3 min (8 at night / after a check), the full
     // check every 15, the message list hourly. WTB has its own light read; nothing else reads in the background.
-    next.hafQuickSeconds = Math.max(180, Number(next.hafQuickSeconds) || 0);
-    next.hafSlowSeconds = Math.max(480, Number(next.hafSlowSeconds) || 0);
+    next.hafQuickSeconds = Math.max(360, Number(next.hafQuickSeconds) || 0);
+    next.hafSlowSeconds = Math.max(600, Number(next.hafSlowSeconds) || 0);
     next.pollMinutes = Math.max(15, Number(next.pollMinutes) || 0);
     next.pmCheckMinutes = Math.max(60, Number(next.pmCheckMinutes) || 0);
     next.otherSourcesOn = false; next.huntAuto = false;

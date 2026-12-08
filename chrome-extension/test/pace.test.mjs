@@ -50,7 +50,7 @@ const realSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (f, ms, ...a) => realSetTimeout(f, Math.min(ms, 5), ...a);
 
 // 1.29.2: much lighter background reading - HAF and WTB only.
-ok('HAF quick check every 3 min by default', DEFAULT_CONFIG.hafQuickSeconds === 180 && DEFAULT_CONFIG.hafSlowSeconds === 480);
+ok('1.32.5: HAF quick check every 6 min by default, 10 slow', DEFAULT_CONFIG.hafQuickSeconds === 360 && DEFAULT_CONFIG.hafSlowSeconds === 600);
 ok('full check every 15 min, message list hourly', DEFAULT_CONFIG.pollMinutes === 15 && DEFAULT_CONFIG.pmCheckMinutes === 60);
 ok('settings version 39', CONFIG_VERSION === 39);
 bags.local.config = { ...DEFAULT_CONFIG, enabled: true, hafQuickSeconds: 90, hafSlowSeconds: 300, pollMinutes: 6, pmCheckMinutes: 15, configVersion: 38, sleepEnabled: false, quietStart: '', quietEnd: '' };
@@ -58,7 +58,7 @@ await migrateConfig();
 let cfg = await cfgMod.getConfig();
 ok('old 90 s / 6 min settings move to 3 min / 15 min / hourly once', cfg.hafQuickSeconds >= 180 && cfg.hafSlowSeconds >= 480 && cfg.pollMinutes >= 15 && cfg.pmCheckMinutes >= 60, { q: cfg.hafQuickSeconds, s: cfg.hafSlowSeconds, p: cfg.pollMinutes, m: cfg.pmCheckMinutes });
 
-// HAF not read again within 3 min
+// HAF not read again within 6 min
 bags.local.lastPollAt = Date.now() - 120000;
 let r = await bg.hafQuickTick({ wait: false });
 ok('HAF read 2 min ago -> not read again yet', r && r.skipped === 'not due', r);
@@ -84,7 +84,7 @@ r = await bg.wtbTick();
 ok('WTB board page 1 is read on its own', opened.some((u) => /want-to-buy\.92/.test(u)) && r && r.ok && r.fresh === 2, { r, opened });
 const pool = Object.values(bags.local).find((v) => v && typeof v === 'object' && v['9001']) || {};
 ok('WTB rows are marked as Want to Buy buyers', pool['9001'] && /want to buy/i.test(pool['9001'].forum) && pool['9001'].lane === 'buyer', pool['9001']);
-ok('next WTB read is 10-14 min away', bags.local.wtbNextAt - Date.now() > 9 * 60000 && bags.local.wtbNextAt - Date.now() < 15 * 60000);
+ok('1.32.5: next WTB read is 30-40 min away', bags.local.wtbNextAt - Date.now() > 29 * 60000 && bags.local.wtbNextAt - Date.now() < 41 * 60000);
 opened.length = 0;
 r = await bg.wtbTick();
 ok('WTB not read again before it is due', r.skipped === 'not due' && !opened.length, r);
@@ -95,5 +95,19 @@ bags.local.lastPollAt = 0; bags.local.sourcesBackoffUntil = Date.now() + 3600000
 r = await bg.wtbTick();
 ok('WTB stays out while BHW\'s check is up', r.skipped === 'wall', r);
 delete bags.local.sourcesBackoffUntil;
+
+// 1.32.5: one hourly limit for every BHW page - background readers stand back near it
+{
+  const browse = await import('../src/browse.js');
+  browse.__politeForTest({ cap: 24 });
+  bags.local.bhwReads = Array.from({ length: 23 }, (_, i) => Date.now() - (i + 1) * 60000);
+  delete bags.local.wtbNextAt; bags.local.lastPollAt = 0; opened.length = 0;
+  r = await bg.wtbTick();
+  ok('WTB stands back when fewer than 6 pages are left this hour', r.skipped === 'hour limit' && !opened.length, r);
+  r = await bg.hafQuickTick({ wait: false });
+  ok('HAF stands back when fewer than 2 pages are left this hour', r && r.skipped === 'hour limit' && !opened.length, r);
+  bags.local.bhwReads = [];
+  browse.__politeForTest();
+}
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(0);

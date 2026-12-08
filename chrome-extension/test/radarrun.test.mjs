@@ -280,7 +280,7 @@ ok('send:false fills the queue and sends no card', r.ok && r.queued >= 3 && !tg.
   ok('1.29 "compare casino": a score table for A, B, C, D, a winner, then the combined list', /🧪 <b>compare casino<\/b>/.test(out) && /A · title search/.test(out) && /B · word family/.test(out) && /C · board pages/.test(out) && /D · already read today/.test(out) && /🏆 Best for "casino"/.test(out) && tg.some((m) => m.reply_markup && /🆕 <b>FRESH<\/b>/.test(m.text)), out.slice(0, 600));
   ok('compare stays inside 10 pages and saves the scores', opened.length <= 10 && !!bags.local.nicheScores?.casino?.winner, { n: opened.length, s: bags.local.nicheScores });
   out = await say('status');
-  ok('"status" shows BHW pages this hour and the request budget', /BHW pages this hour: \d+ \(your requests: \d+ of 15\)/.test(out), out.slice(0, 200));
+  ok('"status" shows BHW pages this hour, the one limit, and checks today', /BHW pages this hour: \d+ of 24 max · checks today: \d+/.test(out), out.slice(0, 200));
   bags.local.askReads = [];
   bags.local.radarBackoffUntil = Date.now() + 2 * 3600000; tg = []; opened.length = 0;
   out = await say('casino');

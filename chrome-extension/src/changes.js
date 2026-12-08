@@ -1,6 +1,7 @@
 // 1.31.3: one line per version - sent to Telegram after an update lands ("✅ updated 1.31.2 -> 1.31.3").
 // Add the new version's line here with every release.
 export const CHANGES = {
+  '1.32.5': 'Fewer BHW checks: one limit of 24 pages an hour for everything, 40+ s between pages, HAF every 6 min, Want to Buy every 30 min, and after a check it waits 15/30/60/120 min instead of knocking every 10 min. Status shows checks today.',
   '1.32.4': 'Fewer captchas: the old question search is gone (sentences use the new search), old background readers off, inbox read as a real page.',
   '1.32.3': 'Links are back in every list (the new "<1/day" broke them).',
   '1.32.2': 'Search looks in thread titles, so every result has its reply count (no more "replies ?"); <1/day instead of 0/day.',

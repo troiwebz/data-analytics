@@ -30,7 +30,7 @@ import { getIndex, upsertIndex, patchIndex, searchIndex, indexStats } from './th
 import { addToBank, bankMatches, bankStats } from './bank.js';
 import { materialMessages } from './material.js';
 import { runLab, runReviewLab, FILL_SYSTEM, parseFill, IDEAS_SYSTEM, ideasPrompt, parseIdeas } from './lab.js';
-import { readListingTab, readListingPages, readThreadTab, readThreadsInTabs, readSearchTab, WHATS_NEW, onPageRead, readInTab, extractThread, pageHtml, readsLastHour, isChallengePage } from './browse.js';
+import { readListingTab, readListingPages, readThreadTab, readThreadsInTabs, readSearchTab, WHATS_NEW, onPageRead, readInTab, extractThread, pageHtml, readsLastHour, isChallengePage, pagesLeftThisHour, PAGES_PER_HOUR } from './browse.js';
 import * as niche from './niche.js';
 import * as kws from './kwsearch.js';
 import * as kwl from './keywords.js';
@@ -1150,7 +1150,7 @@ export async function statusReport(cfg) {
     await checkLine(cfg),
     '',
     '<b>⚙️ System</b>',
-    `BHW pages this hour: ${await readsLastHour()} (your requests: ${niche.ASK_PAGES_PER_HOUR - (await askPagesLeft()).left} of ${niche.ASK_PAGES_PER_HOUR})`,
+    `BHW pages this hour: ${await readsLastHour()} of ${PAGES_PER_HOUR} max · checks today: ${await wallsToday()}`,
     `Copies: ${describeOwner(await ownership().catch(() => null))}`,
     `Account: ${cfg.boundAccount ? `tied to ${escHtml(cfg.boundAccount)}` : 'not tied (Settings → This copy works for BHW account)'}${(await loginMismatch(cfg)) ? ' - ⚠️ ' + escHtml(await loginMismatch(cfg)) : ''}`
       + ((await conflictMinutes()) ? ` · 🚨 another program was reading this bot ${await conflictMinutes()} min ago` : ''),
@@ -1673,19 +1673,28 @@ async function wall(why) {
   // plus an hour at the slow pace - hours of silence after a check that had long cleared.
   const { [WALL_STRIKES_KEY]: strikes = 0, [WALL_KEY]: was = 0 } = await chrome.storage.local.get([WALL_STRIKES_KEY, WALL_KEY]);
   if (Date.now() < was) return;   // already paused: a second reader meeting the same check changes nothing
-  const ms = WALL_RECHECK_MS;
+  // 1.32.5: the 10-minute re-check loaded a BHW page every 10 minutes WHILE the check was up - a robot knocking on a
+  // locked door, which keeps the check on. Now 15 min, then 30, 60, 120 (resets after a clean read), and after it
+  // clears HAF stays at the slow pace for 2 hours.
+  const ms = wallWaitMs(strikes);
   const until = Date.now() + ms;
-  await chrome.storage.local.set({ [WALL_KEY]: until, [WALL_STRIKES_KEY]: strikes + 1, hafSlowUntil: until + 30 * 60000 });
-  await log(`${why} - pausing every BHW read, re-checking with one page at ${hhmm(until)}`, 'error');
+  const day = new Date().toLocaleDateString('en-CA');
+  const { wallDay = {} } = await chrome.storage.local.get('wallDay');
+  const today = wallDay.day === day ? (wallDay.n || 0) + 1 : 1;
+  await chrome.storage.local.set({ [WALL_KEY]: until, [WALL_STRIKES_KEY]: strikes + 1, hafSlowUntil: until + 2 * 3600000, wallDay: { day, n: today } });
+  const pagesHour = await readsLastHour();
+  await log(`${why} - pausing every BHW read for ${Math.round(ms / 60000)} min, re-checking with one page at ${hhmm(until)} (check #${today} today, ${pagesHour} BHW pages in the last hour)`, 'error');
   const cfg = await getConfig();
   const tick = /tick|human/i.test(why);
   await watch(cfg, 'bhwWall', true,
-    `BlackHatWorld showed its check (${why}). Everything is paused; I re-check with one page every 10 minutes (next ${hhmm(until)}) and tell you the moment it clears.`
+    `BlackHatWorld showed its check (${why}). Check #${today} today; ${pagesHour} BHW pages in the last hour. Everything is paused for ${Math.round(ms / 60000)} min (next try ${hhmm(until)}) and I tell you the moment it clears.`
     + (tick ? ' It wants a human tick: on the server, open the BHW tab I left open in Chrome and tick the box - I notice within a minute, no need to send anything.' : ''), '');
   // Still blocked after 3 re-checks (30 min): say once what usually fixes it.
-  if (strikes + 1 === 3 && cfg.telegramChatId) await telegram.say(cfg.telegramChatId, '⚠️ BHW\'s check has not cleared for 30 minutes. It usually needs a human tick: on the SERVER (not your phone) open Chrome, go to the BHW tab or blackhatworld.com, and tick the box. I keep re-checking every 10 minutes and resume by myself.');
+  if (strikes + 1 === 3 && cfg.telegramChatId) await telegram.say(cfg.telegramChatId, '⚠️ BHW\'s check has not cleared after 3 tries. It usually needs a human tick: on the SERVER (not your phone) open Chrome, go to the BHW tab I left open, and tick the box. I notice within a minute and resume by myself, slowly.');
 }
-const WALL_RECHECK_MS = 10 * 60000;
+const WALL_STEPS_MIN = [15, 30, 60, 120];
+async function wallsToday() { const { wallDay = {} } = await chrome.storage.local.get('wallDay'); return wallDay.day === new Date().toLocaleDateString('en-CA') ? (wallDay.n || 0) : 0; }
+export const wallWaitMs = (strikes = 0) => WALL_STEPS_MIN[Math.min(Math.max(0, strikes | 0), WALL_STEPS_MIN.length - 1)] * 60000;
 const hhmm = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 /**
@@ -1703,7 +1712,7 @@ export async function wallTabTick() {
   try { const [q] = await chrome.scripting.executeScript({ target: { tabId: id }, func: () => !!document.querySelector('.p-pageWrapper, .p-body, .p-header') }); bhw = !!(q && q.result); } catch { /* navigating */ }
   if (!bhw) return { still: true };
   await chrome.storage.local.remove(['bhwCheckTab', WALL_KEY, WALL_STRIKES_KEY, RADAR_WALL_KEY]);
-  await chrome.storage.local.set({ hafSlowUntil: Date.now() + 20 * 60000 });
+  await chrome.storage.local.set({ hafSlowUntil: Date.now() + 2 * 3600000 });   // 1.32.5: slow for 2 h after a check
   try { await chrome.tabs.remove(id); } catch { /* already closed */ }
   await log('BHW check cleared in its tab - reading again');
   await watch(await getConfig(), 'bhwWall', false, '', 'BHW\'s check is cleared - reading again now.');
@@ -2482,7 +2491,8 @@ export async function wtbTick({ force = false } = {}) {
   if (!force && Date.now() < wtbNextAt) return { skipped: 'not due' };
   if (!force && Date.now() - lastPollAt < 45000) return { skipped: 'HAF just read' };   // never two BHW pages back to back
   const quiet = !!(cfg.quietStart && cfg.quietEnd && night.inWindow(cfg, cfg.quietStart, cfg.quietEnd));
-  await chrome.storage.local.set({ wtbNextAt: Date.now() + (quiet ? 30 : 10 + Math.floor(Math.random() * 5)) * 60000 });
+  if (!force && await pagesLeftThisHour() < 6) return { skipped: 'hour limit' };   // 1.32.5: leave room for HAF and your requests
+  await chrome.storage.local.set({ wtbNextAt: Date.now() + (quiet ? 60 : 30 + Math.floor(Math.random() * 10)) * 60000 });   // 1.32.5: 30-40 min (was 10-14)
   let page;
   try { page = await readInTab(WTB_URL, extractRadarListing); }
   catch (e) { if (/blocked/i.test(e.message)) await wall(e.message); return { error: e.message }; }
@@ -3104,7 +3114,14 @@ const gapMs = () => (fastRuns ? 0 : 20000 + Math.random() * 15000);   // 20-35 s
 async function askPagesLeft(now = Date.now()) {
   const { [ASK_LOG]: log0 = [] } = await chrome.storage.local.get(ASK_LOG);
   const hour = log0.filter((t) => now - t < 3600000);
-  return { left: niche.ASK_PAGES_PER_HOUR - hour.length, waitMin: hour.length ? Math.ceil((Math.min(...hour) + 3600000 - now) / 60000) : 0 };
+  const own = niche.ASK_PAGES_PER_HOUR - hour.length;
+  const all = await pagesLeftThisHour(now);   // 1.32.5: your requests also fit inside the one limit for every BHW page
+  if (all < own) {
+    const { bhwReads = [] } = await chrome.storage.local.get('bhwReads');
+    const h = bhwReads.filter((t) => now - t < 3600000);
+    return { left: all, waitMin: h.length ? Math.max(1, Math.ceil((Math.min(...h) + 3600000 - now) / 60000)) : 1 };
+  }
+  return { left: own, waitMin: hour.length ? Math.ceil((Math.min(...hour) + 3600000 - now) / 60000) : 0 };
 }
 async function noteAsk() {
   const { [ASK_LOG]: log0 = [] } = await chrome.storage.local.get(ASK_LOG);
@@ -4218,11 +4235,11 @@ async function takeHuntCommand(ev, cfg) {
   if (/^\/?(resume|unpause|captcha (cleared|done|ok)|cleared)\s*[.!]?$/i.test(body)) {
     const was = await radarPaused();
     await chrome.storage.local.remove([WALL_KEY, RADAR_WALL_KEY, WALL_STRIKES_KEY, 'bhwCheckTab']);
-    await chrome.storage.local.set({ hafSlowUntil: Date.now() + 30 * 60000 });
+    await chrome.storage.local.set({ hafSlowUntil: Date.now() + 2 * 3600000 });
     await chrome.storage.local.remove('watch_bhwWall');
-    await log(`resume: you said the BHW check is cleared${was ? '' : ' (nothing was paused)'} - reading again, HAF at the slow pace for 30 min`);
+    await log(`resume: you said the BHW check is cleared${was ? '' : ' (nothing was paused)'} - reading again, HAF at the slow pace for 2 h`);
     await telegram.say(cfg.telegramChatId, was
-      ? '▶️ Resumed. HAF reads every 8 min for 30 min, then every 3 min. If BHW shows its check again, I pause and re-check every 10 minutes by myself.'
+      ? '▶️ Resumed. HAF reads every 10 min for 2 hours, then every 6 min. If BHW shows its check again, I pause 15 min, then 30, 60, 120, and re-check by myself.'
       : '▶️ Nothing was paused - everything is already reading.');
     return true;
   }
@@ -4782,8 +4799,10 @@ export async function hafQuickTick({ force = false, wait = true } = {}) {
   // hour after BHW showed a wall. Never an even interval.
   const quiet = !!(cfg.quietStart && cfg.quietEnd && night.inWindow(cfg, cfg.quietStart, cfg.quietEnd));
   const slow = quiet || Date.now() < hafSlowUntil;
-  const every = (slow ? Math.max(480, Number(cfg.hafSlowSeconds) || 480) : Math.max(180, Number(cfg.hafQuickSeconds) || 180)) * 1000;
+  // 1.32.5: every 6 min by day, 10 min at night / after a check (was 3 / 8).
+  const every = (slow ? Math.max(600, Number(cfg.hafSlowSeconds) || 600) : Math.max(360, Number(cfg.hafQuickSeconds) || 360)) * 1000;
   if (!force && Date.now() - lastPollAt < every - 5000) return { skipped: 'not due', slow };
+  if (!force && await pagesLeftThisHour() < 2) return { skipped: 'hour limit' };
   if (!force && wait) await new Promise((r) => setTimeout(r, Math.random() * 20000));
   const r = await pollFeed().catch((e) => ({ error: e.message }));
   if (r && r.new) await announceNew(await getConfig()).catch(() => {});
