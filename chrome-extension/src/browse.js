@@ -219,13 +219,55 @@ async function politeSlot(lane = '') {
   if (wait > 0) await sleep(wait);
   lastLoadAt = Date.now();
 }
-export async function readInTab(url, func, { settleMs, args = [], lane = '' } = {}) {
-  await politeSlot(lane);
+/* 1.32.7: ONE reader tab. Every BHW page used to open in a new hidden tab that closed 2-4 s later - about 19
+ * "new visitors" an hour, each arriving from nowhere. Now one BHW tab stays open and each next page is opened from
+ * inside the page already there (like following a link), one reader at a time. PM sending keeps its own tab. */
+const READER_KEY = 'bhwReaderTab';
+// Session storage is wiped when Chrome restarts - so a remembered tab number can never point at one of YOUR tabs.
+const readerStore = () => (chrome.storage.session || chrome.storage.local);
+let readerOn = !IN_NODE;
+export function __readerForTest(on) { readerOn = !!on; readerChain = Promise.resolve(); }
+let readerChain = Promise.resolve();
+function oneAtATime(fn) {
+  const run = readerChain.then(fn, fn);
+  readerChain = run.catch(() => {});
+  return run;
+}
+/** Runs in the page: go to the next BHW page from this one, as a link click would. */
+function goFromHere(u) { setTimeout(() => { location.assign(u); }, 30); return location.hostname; }
+async function readerTab(url) {
+  const { [READER_KEY]: id = 0 } = await readerStore().get(READER_KEY);
+  const { bhwCheckTab = 0 } = await chrome.storage.local.get('bhwCheckTab');
+  if (id && id === bhwCheckTab) throw new Error('BHW check is showing in the reader tab - waiting for it to clear');
+  let tab = null;
+  if (id) { try { tab = await chrome.tabs.get(id); } catch { tab = null; } }
+  if (!tab) {
+    // The first page of a fresh reader tab is the only one opened as a new link.
+    tab = await chrome.tabs.create({ url, active: false });
+    await readerStore().set({ [READER_KEY]: tab.id });
+    return { tab, loaded: waitForTabLoad(tab.id) };
+  }
+  const loaded = waitForTabLoad(tab.id);          // listen before moving, so the new page's "complete" is caught
+  let moved = false;
+  if (/^https:\/\/(www\.)?blackhatworld\.com\//.test(tab.url || '')) {
+    try { const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: goFromHere, args: [url] }); moved = !!(r && /blackhatworld\.com$/.test(String(r.result || ''))); } catch { moved = false; }
+  }
+  if (!moved) await chrome.tabs.update(tab.id, { url });   // not on BHW (an error page, a blank tab): load it directly
+  return { tab, loaded };
+}
+
+export async function readInTab(url, func, opts = {}) {
+  await politeSlot(opts.lane || '');
   await noteRead();
-  const tab = await chrome.tabs.create({ url, active: false });
-  let keepOpen = false, front = null;
+  return readerOn ? oneAtATime(() => readPage(url, func, opts, true)) : readPage(url, func, opts, false);
+}
+async function readPage(url, func, { settleMs, args = [] } = {}, reuse = false) {
+  let tab, loadedP;
+  if (reuse) ({ tab, loaded: loadedP } = await readerTab(url));
+  else { tab = await chrome.tabs.create({ url, active: false }); loadedP = null; }
+  let keepOpen = reuse, front = null;
   try {
-    await waitForTabLoad(tab.id);
+    await (loadedP || waitForTabLoad(tab.id));
     await sleep(settleMs ?? between(1500, 4000));
     // Cloudflare's "Performing security verification" page clears itself in a
     // real browser after a few seconds and reloads the forum page. Reading it
@@ -255,7 +297,13 @@ export async function readInTab(url, func, { settleMs, args = [], lane = '' } = 
       try { const [h] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: needsHumanTick }); tick = !!(h && h.result); } catch { /* fine */ }
       try { const [c] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: isChallengePage }); check = !!(c && c.result === true); } catch { /* fine */ }
       if (check || tick) {   // only Cloudflare's check page is kept; a rate-limit notice inside BHW is closed as before
-        try { const { bhwCheckTab = 0 } = await chrome.storage.local.get('bhwCheckTab'); keepOpen = !bhwCheckTab; if (keepOpen) await chrome.storage.local.set({ bhwCheckTab: tab.id }); } catch { /* fine */ }
+        try {
+          const { bhwCheckTab = 0 } = await chrome.storage.local.get('bhwCheckTab');
+          if (!bhwCheckTab) {
+            keepOpen = true; await chrome.storage.local.set({ bhwCheckTab: tab.id });
+            if (reuse) await readerStore().remove(READER_KEY);   // that tab is now the check tab; the next read starts a new reader
+          }
+        } catch { /* fine */ }
       }
       throw new Error(tick ? `${out.blocked} - needs a human tick` : out.blocked);
     }

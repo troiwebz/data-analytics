@@ -1,6 +1,7 @@
 // 1.31.3: one line per version - sent to Telegram after an update lands ("✅ updated 1.31.2 -> 1.31.3").
 // Add the new version's line here with every release.
 export const CHANGES = {
+  '1.32.7': 'One BHW tab: every page now opens inside one BHW tab that stays open, moving from page to page like a link click, instead of a new tab for every link. Fewer check pages, and lighter on the server.',
   '1.32.6': 'Search any time: your searches are never blocked (no more "send it again in 53 min"). PMs and the inbox check never wait, so no false "could not send" alerts. HAF and Want to Buy step back after you search.',
   '1.32.5': 'Fewer BHW checks: one limit of 24 pages an hour for everything, 40+ s between pages, HAF every 6 min, Want to Buy every 30 min, and after a check it waits 15/30/60/120 min instead of knocking every 10 min. Status shows checks today.',
   '1.32.4': 'Fewer captchas: the old question search is gone (sentences use the new search), old background readers off, inbox read as a real page.',
