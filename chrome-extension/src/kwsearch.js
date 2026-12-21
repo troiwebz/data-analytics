@@ -216,6 +216,7 @@ export const NEW_WINDOW_H = 24;      // threads started in the last 24 h
 /** Topic buttons, checked in this order (a casino SEO thread is Casino). */
 export const TOPICS = [
   ['casino', 'Casino / gambling', /\b(casinos?|gambl\w*|igaming|i-gaming|bett?ing|bets|sportsbooks?|bookmakers?|slots?|poker|sweepstakes?|lotter(y|ies))\b/i],
+  ['peptide', 'Peptides', /\b(peptides?|sarms?|semaglutide|tirzepatide|retatrutide|bpc[\s-]?157|tb[\s-]?500|glp[\s-]?1|nootropics?|research chem\w*)\b/i],
   ['pbn', 'PBN / links', /\b(pbns?|private blog networks?|expired domains?|aged domains?|backlinks?|link ?building|links for|guest posts?|niche edits?|tier ?[123]|301 redirects?)\b/i],
   ['seo', 'SEO / AEO', /\b(seo|aeo|geo|serps?|rank(ing|s|ed)?|google (update|core)|core update|index(ing|ed)?|deindex\w*|keywords?|on-?page|local seo|gmb|gbp|ai overviews?|llm)\b/i],
   ['ads', 'Ads / PPC', /\b(ppc|google ads|adwords|facebook ads|fb ads|meta ads|tiktok ads|bing ads|media buy\w*|ad accounts?|cpa|cpm|cpc|native ads|push (traffic|ads)|pops? traffic|ads?)\b/i],
@@ -303,7 +304,7 @@ export function parseWhen(text, { now = Date.now(), tz } = {}) {
   const t = String(text || '').toLowerCase().replace(/^\/+/, '').replace(/[?!,]+$/g, '').replace(/\s+/g, ' ').trim();
   const today = dayOf(now, tz);
   let m, kw = null, from = null, to = null, label = '';
-  const tail = (rx) => t.match(new RegExp(`^(.+?)\\s+(?:on|from|for|in|of|threads?|posts?|since)?\\s*${rx}$`));
+  const tail = (rx) => t.match(new RegExp(`^(.+?)\\s+(?:on|from|for|in|of|threads?|since)?\\s*${rx}$`));
   if ((m = tail('(today|tonight)'))) { kw = m[1]; from = to = today; label = `today (${short(today)})`; }
   else if ((m = tail('(yesterday|yday)'))) { kw = m[1]; from = to = addDays(today, -1); label = `yesterday (${short(from)})`; }
   else if ((m = tail('(?:last|past)?\\s*(\\d{1,2})\\s*(?:d|days?)'))) {
@@ -323,7 +324,7 @@ export function parseWhen(text, { now = Date.now(), tz } = {}) {
   } else if ((m = t.match(new RegExp(`^(.+?)\\s+since\\s+(${DATE_RX})$`)))) { kw = m[1]; from = oneDate(m[2], today); to = today; }
   else if ((m = t.match(new RegExp(`^(.+?)\\s+(?:on\\s+)?(${DATE_RX})$`)))) { kw = m[1]; from = to = oneDate(m[2], today); }
   if (!kw || !from || !to) return null;
-  kw = kw.replace(/\s+(on|from|for|in|of|threads?|posts?|since)$/, '').trim().slice(0, 60);
+  kw = kw.replace(/\s+(on|from|for|in|of|threads?|since)$/, '').trim().slice(0, 60);
   if (!kw || NOT_A_WORD.test(kw) || /^\d+$/.test(kw)) return null;
   if (from > to) [from, to] = [to, from];
   const oldest = addDays(today, -(KW_DAYS - 1));

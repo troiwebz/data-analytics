@@ -63,11 +63,11 @@ ok('going back to an older version is not announced as an update', r.skipped ===
 // 1.32.1: the code words only when their text changed
 sent = []; delete bags.local.guideTextHash;
 let g1 = await bg.guideOnce();
-ok('first time: the code words are sent and pinned once', g1.sent === true && sent.filter((t) => /code words/.test(t)).length === 1, sent);
+ok('first time: the code words are sent and pinned once', g1.sent === true && sent.filter((t) => /HAF Watcher - shortcuts/.test(t)).length === 1, sent);
 sent = []; for (let i = 0; i < 5; i++) await bg.guideOnce();
-ok('every later minute / restart / update with the same text: nothing sent', !sent.some((t) => /code words/.test(t)), sent);
+ok('every later minute / restart / update with the same text: nothing sent', !sent.some((t) => /HAF Watcher - shortcuts/.test(t)), sent);
 bags.local.guideTextHash = 'old-text'; sent = [];
 g1 = await bg.guideOnce();
-ok('when the text changes: sent once again', g1.sent === true && sent.filter((t) => /code words/.test(t)).length === 1);
+ok('when the text changes: sent once again', g1.sent === true && sent.filter((t) => /HAF Watcher - shortcuts/.test(t)).length === 1);
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(0);

@@ -34,6 +34,7 @@ import { readListingTab, readListingPages, readThreadTab, readThreadsInTabs, rea
 import * as niche from './niche.js';
 import * as kws from './kwsearch.js';
 import * as kwl from './keywords.js';
+import * as ndb from './newdb.js';
 import { updateText, newer as versionNewer } from './changes.js';
 // The inbox is fetched; when Cloudflare answers the fetch with its check page, it is read in a real tab instead.
 setPageReader(async (url) => { try { const r = await readInTab(url, pageHtml, { lane: 'pm' }); return r && r.html; } catch { return ''; } });   // 1.32.6: your inbox (PM proof) never waits
@@ -547,6 +548,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => alive(async () => {
       if (await walled()) await wallTabTick().catch((e) => log(`check tab: ${e.message}`, 'error'));
       await hafQuickTick().catch((e) => log(`quick HAF check: ${e.message}`, 'error'));
       await wtbTick().catch((e) => log(`Want to Buy check: ${e.message}`, 'error'));
+      await newDbTick().catch((e) => log(`new-threads database: ${e.message}`, 'error'));   // 1.33.0: every 3 h
       await runNightQueue().catch((e) => log(`night mode: ${e.message}`, 'error'));
       await runAutoQueue().catch((e) => log(`auto mode: ${e.message}`, 'error'));
       await nightSummary().catch(() => {});
@@ -2226,6 +2228,7 @@ async function sendNewToday(cfg) {
   } finally { await jobEnd(); }
   if (/signed out/.test(stopped)) { await telegram.say(chat, '🆕 This Chrome is signed out of BHW. Sign in to BHW on the server and send "new" again.'); return { skipped: 'signed out' }; }
   if (rows.length) { const { [NEW_DAY_KEY]: store = {} } = await chrome.storage.local.get(NEW_DAY_KEY); await chrome.storage.local.set({ [NEW_DAY_KEY]: mergeDay(store, rows) }); }
+  await dbSave(rows, cfg).catch(() => {});
   const rc = await getRadarCfg();
   const muted = (rc.muted || []).length ? new RegExp((rc.muted || []).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'i') : null;
   const { [KW_SHOWN]: shown = {} } = await chrome.storage.local.get(KW_SHOWN);
@@ -2240,6 +2243,189 @@ async function sendNewToday(cfg) {
   return { pages, total, topic: groups.all.length };
 }
 export const __newRunForTest = (cfg) => { fastRuns = true; return sendNewToday(cfg); };
+
+// ------------------------------------------------- 1.33.0: the new-threads database
+// Every 3 hours BHW's newest list is read until it reaches what is already saved (usually 1-4 pages), and every thread
+// started in the last 7 days is kept. "new", "new 12 hours", "new today", "new yesterday", "new casino today" first top
+// it up the same way (only what came in since the last read), then answer from it: Buyers / Generic / All and topics.
+// Watch words ping as soon as a read finds them. A BHW check stops the read; the next one catches up from where it was.
+const NEWDB = 'newDb', NEWDB_META = 'newDbMeta', DB_LAST = 'dbLast';
+const DB_SKIP_FORUM = /introduc|marketplace|for sale|selling|renting|seo - |packages|hosting|proxies|panels|freebies|giveaways/i;
+const dbWords = (cfg) => (Array.isArray(cfg.newDbWords) ? cfg.newDbWords : ndb.DEFAULT_WORDS).map((w) => String(w).toLowerCase().trim()).filter(Boolean);
+async function dbMeta() { const { [NEWDB_META]: m = {} } = await chrome.storage.local.get(NEWDB_META); return m; }
+
+/**
+ * Read BHW's newest list from page 1 until a page reaches activity older than stopAt (or maxPages).
+ * jump (1.33.0 catch-up): once page 1.. reaches jump.topAt (where an interrupted read began), skip straight to
+ * jump.page (the page it had reached, moved down by the pages that filled up since) and go on until jump.stopAt.
+ * Returns the last page read whole, so an interrupted read can be continued from there.
+ */
+async function readNewest({ stopAt, maxPages = ndb.DB_MAX_PAGES, lane = '', jump = null }) {
+  const rows = [];
+  let pages = 0, stopped = '', reached = false, url = NEW_THREADS_URLS[0], base = '', lastPage = 0, phase = jump ? 'top' : 'main';
+  const oldestOf = (got) => Math.min(...got.map((r) => new Date(r.lastActivityAt || r.startedAt || 0).getTime()).filter((t) => t > 0));
+  try {
+    for (let p = 1; pages < maxPages && url;) {
+      if (pages > 0) await new Promise((r) => setTimeout(r, gapMs()));
+      if (lane === 'user') await noteAsk();
+      pages++;
+      const page = await readInTab(url, extractRadarListing, { lane });
+      if (page && page.blocked) throw new Error(page.blocked);
+      if (page && page.loggedIn === false) throw new Error('signed out of BHW');
+      if (page.me) await chrome.storage.local.set({ bhwMe: page.me });
+      const got = page.rows || [];
+      rows.push(...got);
+      lastPage = p;
+      if (p === 1) { const u = String(page.url || ''); base = /\/whats-new\/[a-z-]+\/\d+\/?$/.test(u) ? u.replace(/\/?$/, '/') : NEW_THREADS_URLS[0]; }
+      if (!got.length || page.next === false) { reached = true; break; }
+      const oldest = oldestOf(got);
+      if (phase === 'top' && isFinite(oldest) && oldest < jump.topAt) {
+        // the new part is read: jump to where the interrupted read stopped (pages since then push it down by p - 1)
+        phase = 'main';
+        const to = Math.max(p + 1, jump.page + (p - 1));
+        p = to; url = `${base}page-${p}`;
+        continue;
+      }
+      if (phase === 'main' && isFinite(oldest) && oldest < stopAt) { reached = true; break; }
+      p++; url = `${base}page-${p}`;
+    }
+  } catch (e) {
+    stopped = e.message;
+    if (/blocked/i.test(e.message)) await wall(e.message);
+  }
+  return { rows, pages, stopped, reached, lastPage, jumped: !!jump && phase === 'main' };
+}
+
+/** Save rows into the database; watch words ping for threads saved for the first time (never on the very first fill). */
+async function dbSave(rows, cfg, { alerts = true } = {}) {
+  if (!rows || !rows.length) return { fresh: 0 };
+  const { [NEWDB]: db = {} } = await chrome.storage.local.get(NEWDB);
+  const first = !Object.keys(db).length;
+  const rc = await getRadarCfg().catch(() => ({}));
+  const muted = (rc.muted || []).length ? new RegExp((rc.muted || []).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'i') : null;
+  const r = ndb.mergeDb(db, rows, { skipForum: DB_SKIP_FORUM, skipTitle: [SELLER_TITLE, WELCOME_TITLE, ...(muted ? [muted] : [])] });
+  let pinged = 0;
+  const words = dbWords(cfg);
+  if (alerts && !first && words.length && cfg.newDbAlerts !== false && cfg.telegramChatId && await telegram.hasToken().catch(() => false)) {
+    const hits = r.fresh.map((id) => r.db[id]).map((it) => ({ it, w: ndb.wordHit(it.title, words) })).filter((x) => x.w && !x.it.alerted);
+    for (const { it, w } of hits.slice(0, ndb.DB_ALERTS_PER_RUN)) {
+      await telegram.say(cfg.telegramChatId, ndb.formatAlert(it, w, { tz: zoneOf(cfg) }), { html: true }).catch(() => {});
+      r.db[it.threadId] = { ...r.db[it.threadId], alerted: Date.now() }; pinged++;
+    }
+    if (hits.length > ndb.DB_ALERTS_PER_RUN) await telegram.say(cfg.telegramChatId, `🔔 …and ${hits.length - ndb.DB_ALERTS_PER_RUN} more with your alert words. Send "new ${h(hits[0].w)}" for the list.`, { html: true }).catch(() => {});
+  }
+  await chrome.storage.local.set({ [NEWDB]: r.db });
+  return { fresh: r.fresh.length, pinged };
+}
+
+/**
+ * One read into the database. The cursor (everything up to here is saved) moves only when the read reached it.
+ * A read stopped by BHW's check or the page limit leaves a resume point - { stopAt, page, topAt } - and the next read
+ * does the new part first, then jumps to that page and carries on, up to 25 pages, until the gap is covered.
+ */
+async function dbRead(cfg, { lane = '' } = {}) {
+  const meta = await dbMeta();
+  const now = Date.now();
+  const res = meta.resume || null;
+  const stopAt = res ? res.stopAt : Math.max(meta.cursor || 0, now - 24 * 3600000);
+  await jobStart('New threads database');
+  let got;
+  try {
+    got = await readNewest({ stopAt, lane, maxPages: res ? ndb.DB_CATCHUP_PAGES : ndb.DB_MAX_PAGES, jump: res ? { page: res.page, topAt: res.topAt } : null });
+  } finally { await jobEnd(); }
+  const saved = await dbSave(got.rows, cfg);
+  const next = { ...meta, lastTry: now };
+  if (got.reached) Object.assign(next, { cursor: now, lastRead: now, lastPages: got.pages, lastFresh: saved.fresh, resume: null, busy: false });
+  else {
+    // stopped (a check, the hour limit) or out of pages: remember where, so the next read continues from there
+    const page = Math.max(1, got.lastPage);
+    Object.assign(next, { resume: { stopAt, page, topAt: now, since: (res && res.since) || now }, ...(got.stopped ? {} : { lastRead: now, busy: true }) });
+  }
+  await chrome.storage.local.set({ [NEWDB_META]: next });
+  await log(`New threads database: ${got.pages} page(s)${res ? ` (catching up from page ${res.page})` : ''}, ${saved.fresh} new saved${saved.pinged ? `, ${saved.pinged} alert(s)` : ''}${got.stopped ? ` - stopped at page ${got.lastPage + 1}: ${got.stopped} - the next read continues from there` : got.reached ? '' : ` - not finished after ${got.pages} pages, the next read continues`}`);
+  return { ...got, ...saved, resumed: !!res };
+}
+
+/** The background read, every 3 hours (newDbEveryMin). Same rules as Want to Buy: not while HAF reads, not during a check. */
+export async function newDbTick({ force = false } = {}) {
+  const cfg = await getConfig();
+  if (!cfg.enabled || cfg.newDbOn === false) return { skipped: 'off' };
+  if (!force && cfg.sleepEnabled && night.inWindow(cfg, cfg.sleepStart, cfg.sleepEnd)) return { skipped: 'asleep' };
+  if (await hafBusy()) return { skipped: 'haf' };
+  if (await walled() || await radarPaused()) return { skipped: 'wall' };
+  const meta = await dbMeta();
+  const every = Math.max(60, Number(cfg.newDbEveryMin) || ndb.DB_EVERY_MIN) * 60000;
+  if (!force && Date.now() < (meta.nextAt || 0)) return { skipped: 'not due' };
+  const { lastPollAt = 0 } = await chrome.storage.local.get('lastPollAt');
+  if (!force && Date.now() - lastPollAt < 45000) return { skipped: 'HAF just read' };
+  if (!force && await pagesLeftThisHour() < 4) return { skipped: 'hour limit' };
+  await chrome.storage.local.set({ [NEWDB_META]: { ...meta, nextAt: Date.now() + every } });
+  const r = await dbRead(cfg);
+  if (r.stopped || !r.reached) await chrome.storage.local.set({ [NEWDB_META]: { ...(await dbMeta()), nextAt: Date.now() + 20 * 60000 } });   // a gap is left: continue in 20 min
+  return r;
+}
+export const __newDbTickForTest = (o) => { fastRuns = true; return newDbTick(o); };
+
+/** "new ..." / "db ...": top up (only what came in since the last read), then the counts and buttons. */
+async function newAsk(q, cfg) {
+  const chat = cfg.telegramChatId;
+  if (q.error) { await telegram.say(chat, `🆕 ${q.error}`); return; }
+  if (q.cmd) { await dbCommand(q.cmd, cfg); return; }
+  let meta = await dbMeta();
+  let note = '';
+  if (Date.now() - (meta.lastRead || 0) > 10 * 60000 || meta.resume) {
+    if (await walled() || await radarPaused()) note = '⚠️ BHW\'s check is up, so this is from the database without a fresh read.';
+    else {
+      await telegram.say(chat, `🆕 Updating the database first (only what came in since ${meta.lastRead ? new Date(meta.lastRead).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: zoneOf(cfg) || undefined }) : 'the last 24 h'}, ~30 s a page)…`);
+      const r = await dbRead(cfg, { lane: 'user' });
+      if (/signed out/.test(r.stopped)) note = '⚠️ This Chrome is signed out of BHW - sign in on the server. This is from the database.';
+      else if (r.stopped) note = `⚠️ The update stopped at page ${r.lastPage + 1}${/blocked/i.test(r.stopped) ? ' (BHW showed its check - solve it on the server and send "resume")' : `: ${h(r.stopped)}`}. The next read continues from that page. The rest is from the database.`;
+      else if (!r.reached) note = `ℹ️ Busy: ${r.pages} pages read, the rest is read in 20 min (it continues from page ${r.lastPage + 1}).`;
+      meta = await dbMeta();
+    }
+  }
+  const { [NEWDB]: db = {} } = await chrome.storage.local.get(NEWDB);
+  const { [KW_SHOWN]: shown = {} } = await chrome.storage.local.get(KW_SHOWN);
+  const items = ndb.pick(db, { fromMs: q.fromMs, toMs: q.toMs, topic: q.topic, word: q.word, shown });
+  const g = ndb.groupsDb(items);
+  const label = `${q.label}${q.topic ? ` · ${kws.TOPIC_LABELS[q.topic] || 'Other'}` : q.word ? ` · "${q.word}"` : ''}`;
+  await chrome.storage.local.set({ [DB_LAST]: { kw: `New - ${label}`, at: Date.now(), groups: g } });
+  const every = Math.max(60, Number(cfg.newDbEveryMin) || ndb.DB_EVERY_MIN);
+  let text = ndb.formatDbSummary(g, { label: q.label, topic: q.topic, word: q.word, saved: Object.keys(db).length, lastRead: meta.lastRead, nextRead: meta.lastRead ? meta.lastRead + every * 60000 : 0, tz: zoneOf(cfg), words: dbWords(cfg), on: cfg.newDbOn !== false });
+  if (note) text += `\n\n${note}`;
+  await telegram.sendCard(chat, text, ndb.dbKeyboard(g, { topics: !q.topic && !q.word }));
+}
+export const __newAskForTest = (body, cfg) => { fastRuns = true; return newAsk(ndb.parseNew(body, { tz: zoneOf(cfg), parseWhen: kws.parseWhen }), cfg); };
+
+/** A Buyers / Generic / All / topic button under a "new" summary. */
+async function dbTap(ev, cfg) {
+  const key = String(ev.threadId || '');
+  const { [DB_LAST]: last } = await chrome.storage.local.get(DB_LAST);
+  if (!last || !last.groups || !last.groups[key]) return 'That list is gone - send "new" again.';
+  if (Date.now() - last.at > kws.KW_LAST_HOURS * 3600000) return 'That list is old - send "new" again for fresh numbers.';
+  const { [KW_SHOWN]: shown = {} } = await chrome.storage.local.get(KW_SHOWN);
+  const list = kws.order(kws.markSeen(last.groups[key], shown));
+  const tz = zoneOf(cfg);
+  await telegram.sendCard(cfg.telegramChatId, kws.formatList(last.kw, key, list, { tz, label: ndb.DB_LABELS[key] }), null);
+  await chrome.storage.local.set({ [KW_SHOWN]: kws.remember(shown, list.slice(0, kws.fitCount(list, { tz }))) });
+  return `${ndb.DB_LABELS[key]}: ${list.length}`;
+}
+export const __dbTapForTest = dbTap;
+
+/** "new words", "new add cloaking", "new drop casino", "new on" / "new off". */
+async function dbCommand(cmd, cfg) {
+  const chat = cfg.telegramChatId;
+  let m, words = dbWords(cfg);
+  if ((m = cmd.match(/^add\s+(.{2,40})$/))) { words = [...new Set([...words, m[1].trim()])]; await setConfig({ newDbWords: words }); }
+  else if ((m = cmd.match(/^(?:drop|remove)\s+(.{2,40})$/))) { words = words.filter((w) => w !== m[1].trim()); await setConfig({ newDbWords: words }); }
+  else if (cmd === 'on' || cmd === 'off') {
+    await setConfig({ newDbOn: cmd === 'on' });
+    await telegram.say(chat, cmd === 'on' ? '🆕 The new-threads database reads BHW every 3 hours again.' : '🆕 The 3-hour reads are OFF. "new" still updates the database when you send it. "new on" to start them again.');
+    return;
+  }
+  await telegram.say(chat, `🔔 Alert words (a ping when a new thread has one): <b>${words.length ? words.map(h).join(', ') : 'none'}</b>\n"new add &lt;word&gt;" · "new drop &lt;word&gt;"`, { html: true });
+}
+
 
 let newRead = { at: 0, rows: [] };
 export const __forgetNewReadForTest = () => { newRead = { at: 0, rows: [] }; };   // tests only
@@ -2497,6 +2683,7 @@ export async function wtbTick({ force = false } = {}) {
   try { page = await readInTab(WTB_URL, extractRadarListing); }
   catch (e) { if (/blocked/i.test(e.message)) await wall(e.message); return { error: e.message }; }
   const rows = (page.rows || []).map((r) => ({ ...r, forum: r.forum || 'Want to Buy', forumNode: r.forumNode || '92' }));
+  await dbSave(rows, cfg).catch(() => {});   // 1.33.0: Want to Buy threads go into the database too (no extra page)
   const merged = hunt.mergeRows(await huntPool(), rows, { now: Date.now(), focus: huntFocus(cfg), source: 'wtb' });
   await chrome.storage.local.set({ [HUNT_POOL_KEY]: merged.pool, wtbReadAt: Date.now() });
   const r = await wtbHandOff(cfg, merged.fresh).catch((e) => ({ error: e.message }));
@@ -3575,7 +3762,7 @@ async function takeAsk(ev, cfg) {
     return true;
   }
   if (plan.kind === 'watch') { await telegram.say(chat, '🔎 Background alerts are off so BHW sees fewer pages. Send the word itself to search it now.'); return true; }
-  if (plan.kind === 'new' && !(plan.terms || []).length) { await sendNewToday(cfg); return true; }
+  if (plan.kind === 'new') { const q = ndb.parseNew(`new ${(plan.terms || [])[0] || ''}`.trim(), { tz: zoneOf(cfg), parseWhen: kws.parseWhen }); if (q) { await newAsk(q, cfg); return true; } }   // 1.33.0: from the database
   const word = String((plan.terms || [])[0] || '').trim().split(/\s+/).slice(0, 4).join(' ');
   if (!word) { await sendNewToday(cfg); return true; }
   await kwRun(word, cfg);
@@ -4134,37 +4321,23 @@ async function takeAnswerReply(ev, cfg) {
 
 /** 1.28.1: the short guide - sent and pinned once after the update, and again on "guide". */
 export const GUIDE = [
-  '📌 <b>HAF Watcher - code words</b>',
+  '📌 <b>HAF Watcher - shortcuts</b>',
   '',
-  '<b>Daily</b>',
-  '<b>new</b> (or <b>new today</b>) - BHW\'s newest threads (max 10 pages, stops at what you already got), last 24 h, counted by topic: Casino / PBN / SEO / Ads / Crypto. Tap a topic for its list. Every ~8 hours is plenty',
-  '<b>keywords</b> - 10 niche categories + 🛒 Buyer phrases; tap a category for its 10 keywords, tap a keyword to search it',
-  '<b>casino</b> / <b>pbn</b> / <b>peptides</b> / any word - BHW search for that word (newest, up to 5 pages, last 30 days). Counts first: 🆕 New (not shown to you before) / 💼 HAF (Hire a Freelancer + Want to Buy) / All, then Buyers / Services / Questions / Low replies - tap one for its list. Titles are links; 🆕 NEW or (n) = shown n times before, +k = new replies since; 🔥 = going hot (10+ a day)',
+  '🆕 <b>New threads</b> (saved every 3 h, kept 7 days)',
+  '<b>new</b> · <b>new 1 hour</b> · <b>new 12 hours</b> · <b>new today</b> · <b>new yesterday</b> · <b>new 3d</b>',
+  '<b>new casino</b> · <b>new peptide today</b> - one topic',
+  'Buttons: 🛒 Buyers · 💬 Generic · All · topics',
+  '🔔 <b>new words</b> · <b>new add &lt;word&gt;</b> · <b>new drop &lt;word&gt;</b> - instant alert words',
   '',
-  '<b>Search by day</b> - the word, then the day(s):',
-  '<b>peptide today</b> · <b>peptide yesterday</b> · <b>peptide friday</b>',
-  '<b>casino 3d</b> (last 3 days) · <b>seo this week</b>',
-  '<b>gmb 20 dec</b> · <b>gmb 20/12</b> · <b>gmb 2026-12-20</b>',
-  '<b>pbn 18-21 dec</b> · <b>pbn 18 dec to 21 dec</b> · <b>pbn since 19 dec</b>',
-  'Only threads started on those days come back (up to 10 pages, stops when the days run out; your time zone, last 30 days at most), with the same New / HAF / All buttons',
+  '🔎 <b>Search a word</b>',
+  '<b>peptide</b> - last 30 days',
+  '<b>peptide today</b> · <b>peptide yesterday</b> · <b>peptide 3d</b> · <b>peptide 20 dec</b> · <b>peptide 18-21 dec</b>',
+  'Buttons: 🆕 New · 💼 HAF · All · Buyers · Services · Questions',
   '',
-  '<b>HAF and Want to Buy</b> (these run on their own)',
-  '<b>haf</b> / <b>haf 24</b> - HAF threads with no DM and no reply yet',
-  '<b>next</b> / <b>next 5</b> - the next unanswered thread(s)',
-  '<b>pending</b> - everything not dealt with yet',
-  '<b>auto on</b> / <b>auto off</b> - automatic PMs · <b>auto</b> - what auto mode did',
-  '<b>pm cap 30</b> - daily PM limit',
+  '💼 <b>HAF</b>',
+  '<b>haf</b> · <b>next</b> · <b>pending</b> · <b>auto on</b> / <b>auto off</b>',
   '',
-  '<b>Checks</b>',
-  '<b>status</b> - everything at once · <b>sent</b> · <b>skipped</b> · <b>today</b>',
-  '<b>credits</b> - Claude spend today and the daily limit · <b>limit 2</b> - set it to $2 a day · <b>test claude</b> - key check',
-  '',
-  '<b>Switches</b> (off unless you want them)',
-  '<b>new threads on</b> / <b>off</b> - the old every-10-minutes messages',
-  '<b>online</b> - how many are on BHW · <b>others on</b> / <b>off</b> - other forums as cards',
-  '',
-  '<b>resume</b> - start reading again now (it also resumes by itself: re-checks every 10 min, and within a minute after you tick BHW\'s box on the SERVER)',
-  '<b>guide</b> - send and pin this list again · <b>help</b> - every keyword'
+  '⚙️ <b>status</b> · <b>resume</b> (after you solve a BHW check) · <b>help</b> (everything) · <b>guide</b> (pin this again)'
 ].join('\n');
 
 async function pinGuide(cfg) {
@@ -4214,7 +4387,8 @@ const HELP = [
   '<b>online</b> - how many are on BHW right now and today so far · <b>online now</b> - read it this minute · <b>online quiet</b> / <b>online every</b> - the half-hour message off / on · <b>online on</b> / <b>online off</b>',
   '',
   '<b>Search</b>',
-  '<b>new</b> (or <b>new today</b>) - newest threads of the last 24 h (max 10 BHW pages, stops at what you already got), counted by topic, then tap a topic for its list',
+  '<b>new</b> · <b>new 12 hours</b> · <b>new today</b> · <b>new yesterday</b> · <b>new 3d</b> · <b>new casino today</b> - new threads from the 7-day database (BHW read every 3 h, plus a quick top-up when you ask): 🛒 Buyers / 💬 Generic / All and topic buttons',
+  '<b>new words</b> · <b>new add &lt;word&gt;</b> · <b>new drop &lt;word&gt;</b> - alert words (a ping as soon as a new thread has one) · <b>new off</b> / <b>new on</b> - the 3-hour reads',
   '<b>casino</b> (any word) - one BHW search for that word: newest threads of the last 30 days, up to 5 pages, duplicates removed. Counts first (🆕 New = not shown to you before / 💼 HAF = Hire a Freelancer + Want to Buy / All), then tap New / HAF / All / Buyers / Services / Questions / Low replies for the list (title = link, replies, NEW or (n) shown before, +k replies since)',
   '<b>casino today</b> / <b>casino yesterday</b> / <b>casino friday</b> / <b>casino 3d</b> / <b>casino 20 dec</b> / <b>casino 18-21 dec</b> / <b>casino since 19 dec</b> - the same search, only threads started on those days (last 30 days at most)',
   '<b>casino new</b> · <b>casino bump</b> · <b>casino done</b> - only fresh, only bumped, only answered',
@@ -4239,6 +4413,7 @@ const HELP = [
 async function takeHuntCommand(ev, cfg) {
   const body = String(ev.body || '').trim();
   let m;
+  { const q = ndb.parseNew(body, { tz: zoneOf(cfg), parseWhen: kws.parseWhen }); if (q) { await newAsk(q, cfg); return true; } }   // 1.33.0
   // 1.29.1: "limit 2" - Claude's daily spend limit in dollars, from the phone.
   { const lm = body.match(/^\/?(?:claude\s+)?(?:limit|budget)\s+\$?(\d{1,3}(?:\.\d{1,2})?)\s*[.!]?$/i);
     if (lm) { const v = Number(lm[1]); await setBudget(v); await telegram.say(cfg.telegramChatId, v > 0 ? `💵 Claude's daily limit is now $${v.toFixed(2)}. At the limit Claude stops for the day and the built-in templates take over.` : '💵 Claude\'s daily limit is off (no cap).'); return true; } }
@@ -5280,6 +5455,11 @@ export async function pollTaps() {
         await telegram.ackTap(ev.id, w ? `Searching "${w}"…` : 'That button is from an old list - send "keywords" again.');
         if (w) await kwRun(w, cfg).catch((e) => log(`keyword search: ${e.message}`, 'error'));
       }
+      done++;
+      continue;
+    }
+    if (ev.kind === 'tap' && ev.action === 'db') {   // 1.33.0 new-threads database buttons
+      await telegram.ackTap(ev.id, await dbTap(ev, cfg).catch((e) => `Could not do that: ${e.message}`));
       done++;
       continue;
     }

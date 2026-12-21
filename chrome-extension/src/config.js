@@ -90,6 +90,7 @@ export const DEFAULT_CONFIG = {
   huntOn: true, huntFocus: ['seo', 'content'], huntGems: true, huntSummary: true, huntGemsPerDay: 8,
   // Want to Buy buyers go down HAF's DM path (screen, draft, auto mode). wtbAll: every buyer, you skip what you
   // do not want (false = SEO / Ads / Reddit services only). 50 a day keeps Claude spend and thread reads bounded.
+  newDbOn: true, newDbEveryMin: 180, newDbAlerts: true, newDbWords: ['casino', 'peptide', 'gambling', 'igaming'],   // 1.33.0 new-threads database
   wtbOn: true, wtbAll: true, wtbPerDay: 50, wtbCats: ['seo', 'ads', 'social:reddit', 'content:articles'],
   feedUrl: FEED_URL,
 
