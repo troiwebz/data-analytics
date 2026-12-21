@@ -100,7 +100,7 @@ ok('each list send adds 1 to the count and stores the reply count', sh['40'].n =
   ok('a search 10 min later keeps the older snapshot (growth always spans an hour or more)', snap3['800'].r === 30 && snap3['800'].at === now);
   ok('no growth shown on the first look', kws.applyMetrics([{ ...R(801, 'x', { rep: 3 }) }], {}, now)[0].grew === null); }
 { const g = kws.groupsOf(kws.applyMetrics([{ ...R(900, 'Need casino SEO', { rep: 30, h: 24 }), seen: 0 }, { ...R(901, 'Casino question?', { rep: 1, h: 24 }), seen: 0 }], {}, now));
-  ok('a 🔥 Going hot button comes first when something is hot', g.hot.length === 1 && JSON.stringify(kws.summaryKeyboard(g).inline_keyboard[0][0]).includes('kw:hot')); }
+  ok('a 🔥 Going hot button comes first (after the New / HAF / All row) when something is hot', g.hot.length === 1 && JSON.stringify(kws.summaryKeyboard(g).inline_keyboard[1][0]).includes('kw:hot') && JSON.stringify(kws.summaryKeyboard(g).inline_keyboard[0]).includes('kw:all')); }
 
 { const K = await import('../src/keywords.js');
   ok('1.32: 11 categories x 10 keywords, no duplicate keywords', K.CLUSTERS.length === 11 && K.CLUSTERS.every((c) => c.words.length === 10) && new Set(K.CLUSTERS.flatMap((c) => c.words)).size === 110);
@@ -207,5 +207,48 @@ bags.local.sourcesBackoffUntil = Date.now() + 600000; sent = [];
 nr = await bg.__newRunForTest(cfg);
 ok('"new" never reads during a BHW pause', nr.skipped === 'wall' && /check is up/.test(sent[0].text));
 delete bags.local.sourcesBackoffUntil;
+
+// ---- 1.32.8: keyword + today / yesterday / dates
+{
+  const tz = 'Asia/Bangkok', N = Date.parse('2026-12-22T07:00:00Z');
+  const P = (t) => kws.parseWhen(t, { now: N, tz });
+  ok('parse: "peptide today" = today only', JSON.stringify(P('peptide today')) === JSON.stringify({ kw: 'peptide', from: '2026-12-22', to: '2026-12-22', label: 'today (22 Dec)' }), P('peptide today'));
+  ok('parse: "casino yesterday" = yesterday only', P('casino yesterday').from === '2026-12-21' && P('casino yesterday').to === '2026-12-21');
+  ok('parse: dates 20 dec / dec 20 / 20/12 / 2026-12-20 all = 20 Dec', ['peptide 20 dec', 'peptide dec 20', 'peptide 20/12', 'peptide 2026-12-20'].every((t) => P(t).from === '2026-12-20' && P(t).to === '2026-12-20'));
+  ok('parse: ranges 18-21 dec, 18 dec to 21 dec, 18/12 - 21/12', ['peptide 18-21 dec', 'peptide 18 dec to 21 dec', 'peptide 18/12 - 21/12'].every((t) => P(t).from === '2026-12-18' && P(t).to === '2026-12-21'));
+  ok('parse: 3d = last 3 days with today, weekday = last such day', P('seo 3d').from === '2026-12-20' && P('peptide fri').from === '2026-12-18');
+  ok('parse: two words kept ("google ads today")', P('google ads today').kw === 'google ads');
+  ok('parse: plain word / "new today" / "next 5" are not dated', P('peptide') === null && P('new today') === null && P('next 5') === null);
+  ok('parse: future and older than 30 days give a clear message', /has not come yet/.test(P('peptide 2027-01-02').error) && /older than 30 days/.test(P('peptide 1 nov').error));
+  ok('BHW url uses its Newer than / Older than boxes, one day slack', kws.rangeUrl('peptide', '2026-12-20', '2026-12-21') === 'https://www.blackhatworld.com/search/search?keywords=peptide&c[title_only]=1&c[newer_than]=2026-12-19&c[older_than]=2026-12-22&o=date');
+
+  // a real run through the Telegram text: "peptide yesterday"
+  const today = kws.dayOf(Date.now(), tz), yday = kws.addDays(today, -1);
+  const at = (d, hm) => new Date(`${d}T${hm}:00+07:00`).toISOString();
+  const D = (id, title, d, o = {}) => ({ ...R(id, title, o), at: at(d, o.t || '12:00') });
+  globalThis.__searchCalls = 0;
+  globalThis.__searchPages = [{ rows: [
+    D(901, 'Need peptide SEO expert', yday, { forum: 'Hire a Freelancer', rep: 0 }),
+    D(902, 'Peptide store backlinks wanted', yday, { forum: 'Want to Buy', rep: 1, t: '00:30' }),
+    D(903, 'Peptide niche ranking question', yday, { t: '23:50' }),
+    D(904, 'Peptide thread from today', today),
+    D(905, 'Peptide thread from 2 days ago', kws.addDays(today, -2))
+  ], next: false }];
+  bags.local.askReads = []; delete bags.local.kwShown; opened.length = 0; sent = [];
+  const handled = await bg.__takeAskForTest('peptide yesterday', cfg);
+  const url = opened.find((u) => /search/.test(u)) || '';
+  ok('Telegram "peptide yesterday" runs one dated BHW search', handled === true && globalThis.__searchCalls === 1 && url.includes(`c[newer_than]=${kws.addDays(yday, -1)}`) && url.includes(`c[older_than]=${today}`), { handled, opened });
+  const sm = sent[sent.length - 1];
+  ok('only yesterday\'s threads count (today and 2 days ago dropped)', /<b>3<\/b> threads found/.test(sm.text) && /yesterday/.test(sm.text), sm.text);
+  ok('summary shows New / HAF / All counts', /New to you: <b>3<\/b> · 💼 HAF \/ Want to Buy: <b>2<\/b> · All: <b>3<\/b>/.test(sm.text), sm.text);
+  const k1 = sm.kb.inline_keyboard[0].map((b) => b.text).join(' | ');
+  ok('first button row: New / HAF / All', k1 === '🆕 New to you (3) | 💼 HAF / Want to Buy (2) | All (3)', k1);
+  sent = []; await bg.__kwTapForTest({ action: 'kw', threadId: 'haf' }, cfg);
+  ok('tap HAF: the 2 HAF / Want to Buy threads as links', (sent[0].text.match(/<a href=/g) || []).length === 2 && /Need peptide SEO expert/.test(sent[0].text) && !/ranking question/.test(sent[0].text), sent[0].text);
+  sent = []; await bg.__kwTapForTest({ action: 'kw', threadId: 'all' }, cfg);
+  ok('tap All after HAF: HAF ones now (1), the other NEW', /\(1\) <a/.test(sent[0].text) && /🆕 NEW <a[^>]*>Peptide niche ranking question/.test(sent[0].text), sent[0].text);
+  sent = []; await bg.__takeAskForTest('peptide 2027-01-02', cfg);
+  ok('a future date: a clear message, no BHW page', /has not come yet/.test(sent[0].text) && globalThis.__searchCalls === 1, sent);
+}
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(0);

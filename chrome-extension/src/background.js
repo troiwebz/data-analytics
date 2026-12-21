@@ -3051,18 +3051,21 @@ async function radarSearch(keyword, n, cfg) { return kwRun(keyword, cfg); }   //
  * list (kwTap). Inside the hourly request budget, never while BHW's check is up.
  */
 const KW_LAST = 'kwLast', KW_SHOWN = 'kwShown', KW_SNAP = 'kwSnap';
-async function kwRun(keyword, cfg) {
+async function kwRun(keyword, cfg, range = null) {
   const chat = cfg.telegramChatId;
   const kw = String(keyword || '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 60);
   if (!kw) return;
+  if (range && range.error) { await telegram.say(chat, `🔎 ${range.error}`); return; }
   const until = await radarPaused();
   if (until) { await telegram.say(chat, `🔎 BHW's check is up, so searching waits (next re-check ${new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}). Send "${kw}" again after that. HAF keeps its place.`); return; }
   const budget = await askPagesLeft();
   if (budget.left < kws.KW_PAGES) { await telegram.say(chat, `🔎 Searches used ${niche.ASK_PAGES_PER_HOUR} BHW pages this hour (the safe limit, ${Math.floor(niche.ASK_PAGES_PER_HOUR / kws.KW_PAGES)} searches). Send "${kw}" again in ${budget.waitMin} min.`); return; }
-  await telegram.say(chat, `🔎 Searching BHW for <b>${h(kw)}</b>: up to ${kws.KW_PAGES} pages, slowly (about ${fastRuns ? 0 : 1}-2 min). Counts first, then you pick.`, { html: true });
-  await jobStart(`Search: ${kw}`);
+  await telegram.say(chat, `🔎 Searching BHW for <b>${h(kw)}</b>${range ? `, <b>${h(range.label)}</b>` : ''}: up to ${kws.KW_PAGES} pages, slowly (about ${fastRuns ? 0 : 1}-2 min). Counts first, then you pick.`, { html: true });
+  await jobStart(`Search: ${kw}${range ? ` (${range.label})` : ''}`);
   const rows = [];
-  let pages = 0, stopped = '', url = `${searchUrl(kw, { days: kws.KW_DAYS, titleOnly: true })}&grouped=1`;   // 1.32.2: titles only - every hit is a thread with its reply count (a hit in a reply has none)
+  let more = false;
+  // 1.32.8: a day or dates after the word -> BHW's own Newer than / Older than boxes, then only those days are kept
+  let pages = 0, stopped = '', url = range ? `${kws.rangeUrl(kw, range.from, range.to)}&grouped=1` : `${searchUrl(kw, { days: kws.KW_DAYS, titleOnly: true })}&grouped=1`;   // 1.32.2: titles only - every hit is a thread with its reply count (a hit in a reply has none)
   try {
     for (let p = 1; p <= kws.KW_PAGES && url; p++) {
       if (p > 1) await new Promise((r) => setTimeout(r, gapMs()));
@@ -3070,6 +3073,7 @@ async function kwRun(keyword, cfg) {
       const page = await readInTab(url, extractRadarSearch, { lane: 'user' });
       if (page && page.loggedIn === false) throw new Error('signed out of BHW');
       rows.push(...(page.rows || []));
+      more = !!page.next;
       if (!page.next || !(page.rows || []).length) break;
       url = searchPage(page.url || '', p + 1);
     }
@@ -3079,7 +3083,7 @@ async function kwRun(keyword, cfg) {
     await log(`Search ${kw}: ${e.message}`, 'error');
   } finally { await jobEnd(); }
   if (/signed out/.test(stopped)) { await telegram.say(chat, '🔎 This Chrome is signed out of BHW, so search is unavailable. Sign in to BHW on the server and send it again.'); return; }
-  const { items, dupes } = kws.dedupe(rows);
+  const { items, dupes } = kws.dedupe(range ? kws.inRange(rows, range.from, range.to, zoneOf(cfg)) : rows);
   const { [KW_SHOWN]: shown = {} } = await chrome.storage.local.get(KW_SHOWN);
   const { [KW_SNAP]: snap = {} } = await chrome.storage.local.get(KW_SNAP);
   const marked = kws.applyMetrics(kws.markSeen(items, shown), snap);   // 1.31.2: pages, replies a day, growth since last look
@@ -3087,10 +3091,11 @@ async function kwRun(keyword, cfg) {
   await chrome.storage.local.set({ [KW_SNAP]: kws.updateSnap(snap, items) });
   await chrome.storage.local.set({ [KW_LAST]: { kw, at: Date.now(), groups: g } });
   const online = await onlineLine(false).catch(() => '');
-  let text = kws.formatSummary(kw, g, { total: items.length, dupes, pages, online });
+  let text = kws.formatSummary(kw, g, { total: items.length, dupes, pages, online, when: range ? range.label : '' });
+  if (more && !stopped) text += `\n\nℹ️ BHW has more results after ${pages} pages${range ? ' - send fewer days to see them all' : ''}.`;
   if (stopped) text += `\n\n⚠️ Stopped after ${pages} page${pages === 1 ? '' : 's'}: ${/blocked/i.test(stopped) ? 'BHW showed its check - everything pauses and re-checks every 10 min' : h(stopped)}`;
   await telegram.sendCard(chat, text, kws.summaryKeyboard(g));
-  await log(`Search "${kw}": ${pages} page(s), ${items.length} thread(s), ${dupes} duplicate(s) removed`);
+  await log(`Search "${kw}"${range ? ` ${range.from}..${range.to}` : ''}: ${pages} page(s), ${items.length} thread(s), ${dupes} duplicate(s) removed`);
 }
 /** A button under the summary: send that group's list, then remember what was shown. */
 async function kwTap(ev, cfg) {
@@ -3106,8 +3111,9 @@ async function kwTap(ev, cfg) {
   await chrome.storage.local.set({ [KW_SHOWN]: kws.remember(shown, list.slice(0, kws.fitCount(list, { tz: zoneOf(cfg) }))) });   // only what actually fitted counts as shown
   return `${isNew ? kws.TOPIC_LABELS[key] : kws.LABELS[key]}: ${list.length}`;
 }
-export const __kwRunForTest = (kw, cfg) => { fastRuns = true; return kwRun(kw, cfg); };
+export const __kwRunForTest = (kw, cfg, range) => { fastRuns = true; return kwRun(kw, cfg, range); };
 export const __kwTapForTest = kwTap;
+export const __takeAskForTest = (body, cfg) => { fastRuns = true; return takeAsk({ kind: 'reply', body }, cfg); };
 
 const NICHE_SHOWN = 'nicheShown', ASK_LOG = 'askReads';
 const gapMs = () => (fastRuns ? 0 : 20000 + Math.random() * 15000);   // 20-35 s between any two pages: a person reading, never a burst
@@ -3540,6 +3546,9 @@ async function takeAsk(ev, cfg) {
   }
   if (/^\/?(?:ask|ai)\s*(?:help)?\s*[.!?]?$/i.test(raw)) { await telegram.say(chat, ASK_HELP, { html: true }); return true; }
   if (/^\/?(?:alerts?|watchlist|watching|my alerts)\s*[?.!]*$/i.test(raw)) { await watchCommand({ op: 'list' }, cfg); return true; }
+  // 1.32.8: "peptide today", "casino yesterday", "gmb 20 dec", "seo 18-21 dec" -> that keyword, only those days
+  const dated = /^\/?(?:ask|ai)\s/i.test(raw) ? null : kws.parseWhen(raw, { tz: zoneOf(cfg) });
+  if (dated && dated.kw.split(/\s+/).length <= 4) { await kwRun(dated.kw, cfg, dated); return true; }
   const rc = await getRadarCfg();
   const forced = raw.match(/^\/?(?:ask|ai)\s+([\s\S]+)$/i);
   if (rc.ask === false && !forced) return false;

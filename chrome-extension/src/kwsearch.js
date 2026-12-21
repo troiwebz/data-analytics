@@ -109,9 +109,12 @@ export const order = (items) => [...items.filter((i) => !i.seen).sort(newestFirs
 
 /** The groups behind the buttons. */
 export function groupsOf(items) {
-  const g = { hot: [], buyers: [], services: [], questions: [], low: [] };
+  const g = { fresh: [], haf: [], all: [], hot: [], buyers: [], services: [], questions: [], low: [] };
   for (const it of items) {
     g[kindOf(it)].push(it);
+    g.all.push(it);                                          // 1.32.8: New / HAF / All buttons
+    if (!it.seen) g.fresh.push(it);
+    if (BUYER_BOARD.test(String(it.forum || ''))) g.haf.push(it);
     if (it.hot) g.hot.push(it);
     if (it.replyCount != null && it.replyCount <= KW_LOW_REPLIES && kindOf(it) !== 'services') g.low.push(it);
   }
@@ -119,19 +122,20 @@ export function groupsOf(items) {
   return g;
 }
 
-export const LABELS = { hot: '🔥 Going hot', buyers: 'Buyers', services: 'Services', questions: 'Questions', low: `Low replies 0-${KW_LOW_REPLIES}` };
-export const DESCR = { hot: '10+ replies a day, or growing that fast', buyers: 'want to hire / need', services: 'selling', questions: 'questions / discussions', low: 'buyers + questions with 0-5 replies' };
+export const LABELS = { fresh: '🆕 New to you', haf: '💼 HAF / Want to Buy', all: 'All', hot: '🔥 Going hot', buyers: 'Buyers', services: 'Services', questions: 'Questions', low: `Low replies 0-${KW_LOW_REPLIES}` };
+export const DESCR = { fresh: 'never shown to you before', haf: 'Hire a Freelancer + Want to Buy', all: 'every thread found', hot: '10+ replies a day, or growing that fast', buyers: 'want to hire / need', services: 'selling', questions: 'questions / discussions', low: 'buyers + questions with 0-5 replies' };
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const split = (list) => { const n = list.filter((i) => !i.seen).length; return `${n} NEW, ${list.length - n} seen before`; };
 
 /** The count summary sent first. */
-export function formatSummary(kw, g, { total, dupes = 0, pages = 0, online = '' } = {}) {
-  const lines = [`🔎 <b>${esc(kw)}</b> - BHW search in thread titles, ${pages} page${pages === 1 ? '' : 's'}, newest first, last ${KW_DAYS} days`];
+export function formatSummary(kw, g, { total, dupes = 0, pages = 0, online = '', when = '' } = {}) {
+  const lines = [`🔎 <b>${esc(kw)}</b> - BHW search in thread titles, ${pages} page${pages === 1 ? '' : 's'}, newest first, ${when ? `<b>${esc(when)}</b>` : `last ${KW_DAYS} days`}`];
   if (online) lines.push(online);
   lines.push('');
-  if (!total) { lines.push('Nothing found for this word in the last 30 days.'); return lines.join('\n'); }
+  if (!total) { lines.push(when ? `Nothing found for this word ${esc(when)}.` : 'Nothing found for this word in the last 30 days.'); return lines.join('\n'); }
   lines.push(`<b>${total}</b> threads found${dupes ? ` (${dupes} duplicate${dupes === 1 ? '' : 's'} removed)` : ''}`);
+  if (g.all) lines.push(`🆕 New to you: <b>${g.fresh.length}</b> · 💼 HAF / Want to Buy: <b>${g.haf.length}</b> · All: <b>${g.all.length}</b>`);
   for (const k of ['buyers', 'services', 'questions']) if (g[k].length) lines.push(`• ${LABELS[k]} (${DESCR[k]}): <b>${g[k].length}</b> - ${split(g[k])}`);
   const all = [...g.buyers, ...g.services, ...g.questions];
   const known = all.filter((i) => i.replyCount != null);
@@ -198,8 +202,9 @@ export function remember(shown, items, now = Date.now()) {
 /** The buttons under the summary (only groups that have something). */
 export function summaryKeyboard(g) {
   const btn = (k) => ({ text: `${LABELS[k]} (${g[k].length})`, callback_data: `kw:${k}` });
+  const top = ['fresh', 'haf', 'all'].filter((k) => g[k] && g[k].length);
   const keys = ['hot', 'buyers', 'services', 'questions', 'low'].filter((k) => g[k] && g[k].length);
-  const rows = [];
+  const rows = top.length ? [top.map(btn)] : [];
   for (let i = 0; i < keys.length; i += 2) rows.push(keys.slice(i, i + 2).map(btn));
   return rows.length ? { inline_keyboard: rows } : null;
 }
@@ -252,3 +257,86 @@ export function newKeyboard(g) {
   for (let i = 0; i < keys.length; i += 2) rows.push(keys.slice(i, i + 2).map(btn));
   return rows.length ? { inline_keyboard: rows } : null;
 }
+
+// ------------------------------------------------------------------ 1.32.8: "peptide today" / "peptide yesterday" / dates
+// A keyword followed by today, yesterday, a weekday, "3d", a date (20 dec, 20/12, 2026-12-20) or a range
+// (20-22 dec, 18 dec to 21 dec, since 19 dec). BHW is asked for that window with its own Newer than / Older than
+// boxes (one day of slack each side), then every thread is kept only if it was posted on those days in your
+// time zone. At most the last 30 days.
+const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11 };
+const DOWS = { sun: 0, mon: 1, tue: 2, tues: 2, wed: 3, thu: 4, thur: 4, thurs: 4, fri: 5, sat: 6 };
+const MON_RX = '(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\\.?';
+const DOW_RX = '(sun|mon|tues?|wed|thu(?:rs?)?|fri|sat)[a-z]*';
+const ORD = '(?:st|nd|rd|th)?';
+const MON_NC = '(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\\.?';
+const DATE_RX = `(?:\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}${ORD}\\s*${MON_NC}|${MON_NC}\\s*\\d{1,2}${ORD}|\\d{1,2}[/.]\\d{1,2}(?:[/.]\\d{2,4})?)`;
+const NOT_A_WORD = /^(new|newest|latest|fresh|recent|what'?s new|whats new|hot|next|brief|alerts?|status|help|radar|online|pulse)$/i;
+
+/** 'YYYY-MM-DD' of a moment in your time zone. */
+export const dayOf = (ms, tz) => new Intl.DateTimeFormat('en-CA', { timeZone: tz || undefined, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+/** 'YYYY-MM-DD' n days after (or before) a 'YYYY-MM-DD'. */
+export const addDays = (ymd, n) => { const [y, m, d] = ymd.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
+const ymd = (y, m, d) => { const t = new Date(Date.UTC(y, m, d)); return t.getUTCMonth() === m && t.getUTCDate() === d ? t.toISOString().slice(0, 10) : null; };
+const short = (s) => { const [y, m, d] = s.split('-').map(Number); return `${d} ${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[m - 1]}`; };
+
+/** One date as written -> 'YYYY-MM-DD' (a date with no year is the last one on or before today). */
+function oneDate(s, today) {
+  const t = String(s || '').toLowerCase().trim();
+  const [ty] = today.split('-').map(Number);
+  let m, y = null, mo = null, d = null;
+  if ((m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))) return ymd(+m[1], +m[2] - 1, +m[3]);
+  if ((m = t.match(new RegExp(`^(\\d{1,2})${ORD}\\s*${MON_RX}$`)))) { d = +m[1]; mo = MONTHS[m[2]]; }
+  else if ((m = t.match(new RegExp(`^${MON_RX}\\s*(\\d{1,2})${ORD}$`)))) { mo = MONTHS[m[1]]; d = +m[2]; }
+  else if ((m = t.match(/^(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?$/))) { d = +m[1]; mo = +m[2] - 1; if (m[3]) y = m[3].length === 2 ? 2000 + +m[3] : +m[3]; }
+  if (mo == null || d == null) return null;
+  if (y != null) return ymd(y, mo, d);
+  const here = ymd(ty, mo, d);
+  return here && here > today ? ymd(ty - 1, mo, d) : here;
+}
+
+/**
+ * "peptide today" -> { kw: 'peptide', from, to, label } (dates 'YYYY-MM-DD' in your time zone), or null when the
+ * message does not end in a day. "peptide" alone is null (the usual 30-day search).
+ */
+export function parseWhen(text, { now = Date.now(), tz } = {}) {
+  const t = String(text || '').toLowerCase().replace(/^\/+/, '').replace(/[?!,]+$/g, '').replace(/\s+/g, ' ').trim();
+  const today = dayOf(now, tz);
+  let m, kw = null, from = null, to = null, label = '';
+  const tail = (rx) => t.match(new RegExp(`^(.+?)\\s+(?:on|from|for|in|of|threads?|posts?|since)?\\s*${rx}$`));
+  if ((m = tail('(today|tonight)'))) { kw = m[1]; from = to = today; label = `today (${short(today)})`; }
+  else if ((m = tail('(yesterday|yday)'))) { kw = m[1]; from = to = addDays(today, -1); label = `yesterday (${short(from)})`; }
+  else if ((m = tail('(?:last|past)?\\s*(\\d{1,2})\\s*(?:d|days?)'))) {
+    const n = Math.max(1, Math.min(KW_DAYS, +m[2])); kw = m[1]; to = today; from = addDays(today, -(n - 1));
+    label = n === 1 ? `today (${short(today)})` : `last ${n} days (${short(from)} - ${short(to)})`;
+  } else if ((m = tail('(?:this|last|past)\\s+week'))) { kw = m[1]; to = today; from = addDays(today, -6); label = `last 7 days (${short(from)} - ${short(to)})`; }
+  else if ((m = tail(`(?:last\\s+)?${DOW_RX}`))) {
+    const want = DOWS[m[2]]; const [y, mo, d] = today.split('-').map(Number);
+    const back = (new Date(Date.UTC(y, mo - 1, d)).getUTCDay() - want + 7) % 7;
+    kw = m[1]; from = to = addDays(today, -back); label = `${back === 0 ? 'today' : 'last ' + 'Sunday Monday Tuesday Wednesday Thursday Friday Saturday'.split(' ')[want]} (${short(from)})`;
+  } else if ((m = t.match(new RegExp(`^(.+?)\\s+(?:from\\s+)?(\\d{1,2})${ORD}\\s*(?:-|to|till|until)\\s*(\\d{1,2})${ORD}\\s*${MON_RX}$`)))) {
+    kw = m[1]; from = oneDate(`${m[2]} ${m[4]}`, today); to = oneDate(`${m[3]} ${m[4]}`, today);
+  } else if ((m = t.match(new RegExp(`^(.+?)\\s+(?:from\\s+)?${MON_RX}\\s*(\\d{1,2})${ORD}\\s*(?:-|to|till|until)\\s*(\\d{1,2})${ORD}$`)))) {
+    kw = m[1]; from = oneDate(`${m[3]} ${m[2]}`, today); to = oneDate(`${m[4]} ${m[2]}`, today);
+  } else if ((m = t.match(new RegExp(`^(.+?)\\s+(?:from\\s+)?(${DATE_RX})\\s*(?:-|to|till|until)\\s*(${DATE_RX})$`)))) {
+    kw = m[1]; from = oneDate(m[2], today); to = oneDate(m[3], today);
+  } else if ((m = t.match(new RegExp(`^(.+?)\\s+since\\s+(${DATE_RX})$`)))) { kw = m[1]; from = oneDate(m[2], today); to = today; }
+  else if ((m = t.match(new RegExp(`^(.+?)\\s+(?:on\\s+)?(${DATE_RX})$`)))) { kw = m[1]; from = to = oneDate(m[2], today); }
+  if (!kw || !from || !to) return null;
+  kw = kw.replace(/\s+(on|from|for|in|of|threads?|posts?|since)$/, '').trim().slice(0, 60);
+  if (!kw || NOT_A_WORD.test(kw) || /^\d+$/.test(kw)) return null;
+  if (from > to) [from, to] = [to, from];
+  const oldest = addDays(today, -(KW_DAYS - 1));
+  if (from > today) return { kw, error: `${short(from)} has not come yet - send a day up to today (${short(today)}).` };
+  if (to < oldest) return { kw, error: `${short(to)}${to.slice(0, 4) !== today.slice(0, 4) ? ' ' + to.slice(0, 4) : ''} is older than ${KW_DAYS} days - send a day from ${short(oldest)} to ${short(today)}.` };
+  if (to > today) to = today;
+  if (from < oldest) { from = oldest; label = ''; }
+  if (!label) label = from === to ? (from === today ? `today (${short(from)})` : short(from)) : `${short(from)} - ${short(to)}`;
+  return { kw, from, to, label };
+}
+
+/** BHW's search for a window: titles only, newest first, one day of slack each side (BHW's date boxes are its own clock). */
+export function rangeUrl(kw, from, to) {
+  return `https://www.blackhatworld.com/search/search?keywords=${encodeURIComponent(kw)}&c[title_only]=1&c[newer_than]=${addDays(from, -1)}&c[older_than]=${addDays(to, 1)}&o=date`;
+}
+/** Keep only rows posted on the days asked for, in your time zone. */
+export const inRange = (rows, from, to, tz) => (rows || []).filter((r) => { const t = new Date(r.at || 0).getTime(); if (!t) return false; const d = dayOf(t, tz); return d >= from && d <= to; });
