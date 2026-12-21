@@ -6,7 +6,8 @@
 // Pure functions here; the page reading and Telegram live in background.js.
 import { SELLER, BUYER } from './hunt.js';
 
-export const KW_PAGES = 3;          // result pages per search (BHW shows ~20 per page)
+export const KW_PAGES = 5;          // result pages per plain search (BHW shows ~20 per page) - 1.32.10: was 3
+export const KW_RANGE_PAGES = 10;   // 1.32.10: a search by day stops by itself when that window's results end
 export const KW_DAYS = 30;          // only threads from the last 30 days
 export const KW_LIST_MAX = 25;      // threads per list message (Telegram's length limit)
 export const KW_LOW_REPLIES = 5;    // "low replies" = 0-5
@@ -122,8 +123,8 @@ export function groupsOf(items) {
   return g;
 }
 
-export const LABELS = { fresh: '🆕 New to you', haf: '💼 HAF / Want to Buy', all: 'All', hot: '🔥 Going hot', buyers: 'Buyers', services: 'Services', questions: 'Questions', low: `Low replies 0-${KW_LOW_REPLIES}` };
-export const DESCR = { fresh: 'never shown to you before', haf: 'Hire a Freelancer + Want to Buy', all: 'every thread found', hot: '10+ replies a day, or growing that fast', buyers: 'want to hire / need', services: 'selling', questions: 'questions / discussions', low: 'buyers + questions with 0-5 replies' };
+export const LABELS = { fresh: '🆕 New', haf: '💼 HAF', all: 'All', hot: '🔥 Going hot', buyers: 'Buyers', services: 'Services', questions: 'Questions', low: `Low replies 0-${KW_LOW_REPLIES}` };
+export const DESCR = { fresh: 'not shown to you before', haf: 'Hire a Freelancer + Want to Buy', all: 'every thread found', hot: '10+ replies a day, or growing that fast', buyers: 'want to hire / need', services: 'selling', questions: 'questions / discussions', low: 'buyers + questions with 0-5 replies' };
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const split = (list) => { const n = list.filter((i) => !i.seen).length; return `${n} NEW, ${list.length - n} seen before`; };
@@ -135,7 +136,7 @@ export function formatSummary(kw, g, { total, dupes = 0, pages = 0, online = '',
   lines.push('');
   if (!total) { lines.push(when ? `Nothing found for this word ${esc(when)}.` : 'Nothing found for this word in the last 30 days.'); return lines.join('\n'); }
   lines.push(`<b>${total}</b> threads found${dupes ? ` (${dupes} duplicate${dupes === 1 ? '' : 's'} removed)` : ''}`);
-  if (g.all) lines.push(`🆕 New to you: <b>${g.fresh.length}</b> · 💼 HAF / Want to Buy: <b>${g.haf.length}</b> · All: <b>${g.all.length}</b>`);
+  if (g.all) lines.push(`🆕 New (not shown to you before): <b>${g.fresh.length}</b>`, `💼 HAF (Hire a Freelancer + Want to Buy): <b>${g.haf.length}</b>`, `All: <b>${g.all.length}</b>`, '');
   for (const k of ['buyers', 'services', 'questions']) if (g[k].length) lines.push(`• ${LABELS[k]} (${DESCR[k]}): <b>${g[k].length}</b> - ${split(g[k])}`);
   const all = [...g.buyers, ...g.services, ...g.questions];
   const known = all.filter((i) => i.replyCount != null);

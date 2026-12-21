@@ -3060,14 +3060,15 @@ async function kwRun(keyword, cfg, range = null) {
   if (until) { await telegram.say(chat, `🔎 BHW's check is up, so searching waits (next re-check ${new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}). Send "${kw}" again after that. HAF keeps its place.`); return; }
   const budget = await askPagesLeft();
   if (budget.left < kws.KW_PAGES) { await telegram.say(chat, `🔎 Searches used ${niche.ASK_PAGES_PER_HOUR} BHW pages this hour (the safe limit, ${Math.floor(niche.ASK_PAGES_PER_HOUR / kws.KW_PAGES)} searches). Send "${kw}" again in ${budget.waitMin} min.`); return; }
-  await telegram.say(chat, `🔎 Searching BHW for <b>${h(kw)}</b>${range ? `, <b>${h(range.label)}</b>` : ''}: up to ${kws.KW_PAGES} pages, slowly (about ${fastRuns ? 0 : 1}-2 min). Counts first, then you pick.`, { html: true });
+  const maxPages = range ? kws.KW_RANGE_PAGES : kws.KW_PAGES;
+  await telegram.say(chat, `🔎 Searching BHW for <b>${h(kw)}</b>${range ? `, <b>${h(range.label)}</b>` : ''}: up to ${maxPages} pages${range ? ' (stops when those days run out)' : ''}, slowly (about 30 s a page). Counts first, then you pick.`, { html: true });
   await jobStart(`Search: ${kw}${range ? ` (${range.label})` : ''}`);
   const rows = [];
   let more = false;
   // 1.32.8: a day or dates after the word -> BHW's own Newer than / Older than boxes, then only those days are kept
   let pages = 0, stopped = '', url = range ? `${kws.rangeUrl(kw, range.from, range.to)}&grouped=1` : `${searchUrl(kw, { days: kws.KW_DAYS, titleOnly: true })}&grouped=1`;   // 1.32.2: titles only - every hit is a thread with its reply count (a hit in a reply has none)
   try {
-    for (let p = 1; p <= kws.KW_PAGES && url; p++) {
+    for (let p = 1; p <= maxPages && url; p++) {
       if (p > 1) await new Promise((r) => setTimeout(r, gapMs()));
       await noteAsk(); pages++;
       const page = await readInTab(url, extractRadarSearch, { lane: 'user' });
@@ -4138,14 +4139,14 @@ export const GUIDE = [
   '<b>Daily</b>',
   '<b>new</b> (or <b>new today</b>) - BHW\'s newest threads (max 10 pages, stops at what you already got), last 24 h, counted by topic: Casino / PBN / SEO / Ads / Crypto. Tap a topic for its list. Every ~8 hours is plenty',
   '<b>keywords</b> - 10 niche categories + 🛒 Buyer phrases; tap a category for its 10 keywords, tap a keyword to search it',
-  '<b>casino</b> / <b>pbn</b> / <b>peptides</b> / any word - BHW search for that word (newest, 3 pages, last 30 days). Counts first: 🆕 New to you / 💼 HAF / All, then Buyers / Services / Questions / Low replies - tap one for its list. Titles are links; 🆕 NEW or (n) = shown n times before, +k = new replies since; 🔥 = going hot (10+ a day)',
+  '<b>casino</b> / <b>pbn</b> / <b>peptides</b> / any word - BHW search for that word (newest, up to 5 pages, last 30 days). Counts first: 🆕 New (not shown to you before) / 💼 HAF (Hire a Freelancer + Want to Buy) / All, then Buyers / Services / Questions / Low replies - tap one for its list. Titles are links; 🆕 NEW or (n) = shown n times before, +k = new replies since; 🔥 = going hot (10+ a day)',
   '',
   '<b>Search by day</b> - the word, then the day(s):',
   '<b>peptide today</b> · <b>peptide yesterday</b> · <b>peptide friday</b>',
   '<b>casino 3d</b> (last 3 days) · <b>seo this week</b>',
   '<b>gmb 20 dec</b> · <b>gmb 20/12</b> · <b>gmb 2026-12-20</b>',
   '<b>pbn 18-21 dec</b> · <b>pbn 18 dec to 21 dec</b> · <b>pbn since 19 dec</b>',
-  'Only threads started on those days come back (your time zone, last 30 days at most), with the same New / HAF / All buttons',
+  'Only threads started on those days come back (up to 10 pages, stops when the days run out; your time zone, last 30 days at most), with the same New / HAF / All buttons',
   '',
   '<b>HAF and Want to Buy</b> (these run on their own)',
   '<b>haf</b> / <b>haf 24</b> - HAF threads with no DM and no reply yet',
@@ -4214,7 +4215,7 @@ const HELP = [
   '',
   '<b>Search</b>',
   '<b>new</b> (or <b>new today</b>) - newest threads of the last 24 h (max 10 BHW pages, stops at what you already got), counted by topic, then tap a topic for its list',
-  '<b>casino</b> (any word) - one BHW search for that word: newest threads of the last 30 days, 3 pages, duplicates removed. Counts first (🆕 New to you / 💼 HAF / All), then tap New / HAF / All / Buyers / Services / Questions / Low replies for the list (title = link, replies, NEW or (n) shown before, +k replies since)',
+  '<b>casino</b> (any word) - one BHW search for that word: newest threads of the last 30 days, up to 5 pages, duplicates removed. Counts first (🆕 New = not shown to you before / 💼 HAF = Hire a Freelancer + Want to Buy / All), then tap New / HAF / All / Buyers / Services / Questions / Low replies for the list (title = link, replies, NEW or (n) shown before, +k replies since)',
   '<b>casino today</b> / <b>casino yesterday</b> / <b>casino friday</b> / <b>casino 3d</b> / <b>casino 20 dec</b> / <b>casino 18-21 dec</b> / <b>casino since 19 dec</b> - the same search, only threads started on those days (last 30 days at most)',
   '<b>casino new</b> · <b>casino bump</b> · <b>casino done</b> - only fresh, only bumped, only answered',
   '',

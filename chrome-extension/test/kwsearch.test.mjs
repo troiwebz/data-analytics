@@ -126,14 +126,16 @@ globalThis.__searchPages = [
   { rows: [R(101, 'Need SEO for new casino site', { rep: 2 }), R(102, 'Looking for igaming media buyer', { rep: 0 }), R(103, 'Casino backlinks cheapest ⭐', { rep: 3 }), R(101, 'Re: Need SEO for new casino site', { kind: 'post', rep: null })], next: true },
   { rows: [R(104, 'Is casino SEO still working?', { rep: 25 }), R(105, 'Need casino content writer', { rep: 4, author: 'amy' })], next: true },
   { rows: [R(106, 'Need casino content writer', { rep: 1, author: 'amy', h: 40 })], next: true },
-  { rows: [R(999, 'page 4 must never be read')], next: false }
+  { rows: [R(102, 'Re: Looking for igaming media buyer', { kind: 'post', rep: null })], next: true },
+  { rows: [R(104, 'Re: Is casino SEO still working?', { kind: 'post', rep: null })], next: true },
+  { rows: [R(999, 'page 6 must never be read')], next: false }
 ];
 opened.length = 0; sent = [];
 await bg.__kwRunForTest('casino', cfg);
-ok('one search for the word only, 3 pages max (page 4 never read)', globalThis.__searchCalls === 3 && opened.length === 3 && opened.every((u) => /blackhatworld\.com\/search/.test(u)), { calls: globalThis.__searchCalls, opened });
+ok('one search for the word only, 5 pages max (page 6 never read)', globalThis.__searchCalls === 5 && opened.length === 5 && opened.every((u) => /blackhatworld\.com\/search/.test(u)), { calls: globalThis.__searchCalls, opened });
 ok('first page: thread titles only, newest first, last 30 days, threads grouped', /c\[title_only\]=1/.test(opened[0]) && /keywords=casino/.test(opened[0]) && /o=date/.test(opened[0]) && /newer_than/.test(opened[0]) && /grouped=1/.test(opened[0]), opened[0]);
 const sum = sent[sent.length - 1];
-ok('summary: totals, groups with NEW/seen split, duplicates removed, reply buckets', /<b>5<\/b> threads found \(2 duplicates removed\)/.test(sum.text) && /Buyers.*<b>3<\/b> - 3 NEW, 0 seen before/.test(sum.text) && /Replies: 0-5 on 4 · 6-20 on 0 · 20\+ on 1/.test(sum.text), sum.text);
+ok('summary: totals, groups with NEW/seen split, duplicates removed, reply buckets', /<b>5<\/b> threads found \(4 duplicates removed\)/.test(sum.text) && /Buyers.*<b>3<\/b> - 3 NEW, 0 seen before/.test(sum.text) && /Replies: 0-5 on 4 · 6-20 on 0 · 20\+ on 1/.test(sum.text), sum.text);
 ok('summary has the buttons', JSON.stringify(sum.kb).includes('kw:buyers') && JSON.stringify(sum.kb).includes('kw:services') && JSON.stringify(sum.kb).includes('kw:low'), sum.kb);
 sent = [];
 let r = await bg.__kwTapForTest({ threadId: 'buyers' }, cfg);
@@ -240,15 +242,23 @@ delete bags.local.sourcesBackoffUntil;
   ok('Telegram "peptide yesterday" runs one dated BHW search', handled === true && globalThis.__searchCalls === 1 && url.includes(`c[newer_than]=${kws.addDays(yday, -1)}`) && url.includes(`c[older_than]=${today}`), { handled, opened });
   const sm = sent[sent.length - 1];
   ok('only yesterday\'s threads count (today and 2 days ago dropped)', /<b>3<\/b> threads found/.test(sm.text) && /yesterday/.test(sm.text), sm.text);
-  ok('summary shows New / HAF / All counts', /New to you: <b>3<\/b> · 💼 HAF \/ Want to Buy: <b>2<\/b> · All: <b>3<\/b>/.test(sm.text), sm.text);
+  ok('summary shows New / HAF / All counts', /🆕 New \(not shown to you before\): <b>3<\/b>\n💼 HAF \(Hire a Freelancer \+ Want to Buy\): <b>2<\/b>\nAll: <b>3<\/b>/.test(sm.text), sm.text);
   const k1 = sm.kb.inline_keyboard[0].map((b) => b.text).join(' | ');
-  ok('first button row: New / HAF / All', k1 === '🆕 New to you (3) | 💼 HAF / Want to Buy (2) | All (3)', k1);
+  ok('first button row: New / HAF / All', k1 === '🆕 New (3) | 💼 HAF (2) | All (3)', k1);
   sent = []; await bg.__kwTapForTest({ action: 'kw', threadId: 'haf' }, cfg);
   ok('tap HAF: the 2 HAF / Want to Buy threads as links', (sent[0].text.match(/<a href=/g) || []).length === 2 && /Need peptide SEO expert/.test(sent[0].text) && !/ranking question/.test(sent[0].text), sent[0].text);
   sent = []; await bg.__kwTapForTest({ action: 'kw', threadId: 'all' }, cfg);
   ok('tap All after HAF: HAF ones now (1), the other NEW', /\(1\) <a/.test(sent[0].text) && /🆕 NEW <a[^>]*>Peptide niche ranking question/.test(sent[0].text), sent[0].text);
   sent = []; await bg.__takeAskForTest('peptide 2027-01-02', cfg);
   ok('a future date: a clear message, no BHW page', /has not come yet/.test(sent[0].text) && globalThis.__searchCalls === 1, sent);
+  globalThis.__searchCalls = 0;
+  globalThis.__searchPages = Array.from({ length: 12 }, (_, i) => ({ rows: [D(1000 + i, `Peptide busy ${i}`, yday)], next: true }));
+  sent = []; await bg.__takeAskForTest('peptide yesterday', cfg);
+  ok('a search by day reads up to 10 pages, never more, and says BHW has more', globalThis.__searchCalls === 10 && /<b>10<\/b> threads found/.test(sent[sent.length - 1].text) && /BHW has more results after 10 pages/.test(sent[sent.length - 1].text), { calls: globalThis.__searchCalls, t: sent[sent.length - 1].text.slice(-200) });
+  globalThis.__searchCalls = 0;
+  globalThis.__searchPages = [{ rows: [D(1100, 'Peptide quiet', yday)], next: false }];
+  sent = []; await bg.__takeAskForTest('peptide yesterday', cfg);
+  ok('a quiet day stops after 1 page', globalThis.__searchCalls === 1);
 }
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(0);
