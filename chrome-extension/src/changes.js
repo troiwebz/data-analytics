@@ -1,6 +1,7 @@
 // 1.31.3: one line per version - sent to Telegram after an update lands ("✅ updated 1.31.2 -> 1.31.3").
 // Add the new version's line here with every release.
 export const CHANGES = {
+  '1.32.9': 'Pinned code words updated: search by day (peptide today, yesterday, friday, 3d, 20 dec, 18-21 dec, since 19 dec) and the New / HAF / All buttons. The new list is sent and pinned once.',
   '1.32.8': 'Search by day: send a word with today, yesterday, a weekday, 3d, a date (20 dec, 20/12) or dates (18-21 dec) and only threads from those days come back. The summary now shows New to you / HAF / All counts, each a button for its list.',
   '1.32.7': 'One BHW tab: every page now opens inside one BHW tab that stays open, moving from page to page like a link click, instead of a new tab for every link. Fewer check pages, and lighter on the server.',
   '1.32.6': 'Search any time: your searches are never blocked (no more "send it again in 53 min"). PMs and the inbox check never wait, so no false "could not send" alerts. HAF and Want to Buy step back after you search.',
