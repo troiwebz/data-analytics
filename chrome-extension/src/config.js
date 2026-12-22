@@ -92,7 +92,8 @@ export const DEFAULT_CONFIG = {
   // do not want (false = SEO / Ads / Reddit services only). 50 a day keeps Claude spend and thread reads bounded.
   // 1.33.1 (owner 22 Dec): no public replies anywhere - nothing typed into BHW threads (BHW keeps it as a saved
   // draft on the account), no public reply text or Post Public buttons on Telegram. Only the HAF PM (DM) goes out.
-  publicOff: true, hafOnly: true,   // hafOnly: PMs only for Hire a Freelancer + Want to Buy threads, never another board
+  publicOff: true, strictScreen: true, hafOnly: true,   // strictScreen (1.33.2): PM + card only for a post asking for paid work
+    // hafOnly: PMs only for Hire a Freelancer + Want to Buy threads, never another board
   newDbOn: true, newDbEveryMin: 180, newDbAlerts: true, newDbWords: ['casino', 'peptide', 'gambling', 'igaming'],   // 1.33.0 new-threads database
   wtbOn: true, wtbAll: true, wtbPerDay: 50, wtbCats: ['seo', 'ads', 'social:reddit', 'content:articles'],
   feedUrl: FEED_URL,

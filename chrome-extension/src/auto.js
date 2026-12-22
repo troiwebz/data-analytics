@@ -1,3 +1,4 @@
+import { notAJob } from './intent.js';
 // "Auto mode": send the PRIVATE MESSAGE to a new Hire a Freelancer thread by
 // itself, a short random delay after it was found. Off by default; "auto on"
 // and "auto off" on Telegram switch it.
@@ -58,6 +59,7 @@ export const notHaf = (lead, cfg) => cfg?.hafOnly !== false && !!lead && (lead.k
 export function blockedReason(lead, cfg) {
   if (!lead) return 'no lead';
   if (notHaf(lead, cfg)) return 'not a Hire a Freelancer thread - only HAF gets a PM';
+  if (cfg?.strictScreen !== false) { const nj = notAJob(lead); if (nj) return `not a paid job: ${nj}`; }   // 1.33.2
   if (lead.kind === 'thread') return 'not a Hire a Freelancer thread - those are public reply only';
   if (lead.pmSent) return 'the PM was already sent';
   // History (BACKFILL) is only "recorded without a Telegram card" - a fresh install tags

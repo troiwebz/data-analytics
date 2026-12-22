@@ -257,6 +257,7 @@ async function readerTab(url) {
 }
 
 export async function readInTab(url, func, opts = {}) {
+  { const { coolUntil = 0 } = await chrome.storage.local.get('coolUntil'); if (Date.now() < coolUntil) throw new Error('cool-down: no BHW reads until it ends'); }   // 1.33.2
   await politeSlot(opts.lane || '');
   await noteRead();
   return readerOn ? oneAtATime(() => readPage(url, func, opts, true)) : readPage(url, func, opts, false);

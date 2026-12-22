@@ -35,6 +35,7 @@ import * as niche from './niche.js';
 import * as kws from './kwsearch.js';
 import * as kwl from './keywords.js';
 import * as ndb from './newdb.js';
+import { notAJob } from './intent.js';
 import { updateText, newer as versionNewer } from './changes.js';
 // The inbox is fetched; when Cloudflare answers the fetch with its check page, it is read in a real tab instead.
 setPageReader(async (url) => { try { const r = await readInTab(url, pageHtml, { lane: 'pm' }); return r && r.html; } catch { return ''; } });   // 1.32.6: your inbox (PM proof) never waits
@@ -263,6 +264,7 @@ export async function syncSentPms({ pages = 1 } = {}) {
 // ---------------------------------------------------------------- lifecycle
 
 chrome.runtime.onInstalled.addListener(async (details) => {
+  await coolStartOnce(await getConfig()).catch(() => {});   // 1.33.2: on hold from the very first moment
   await ownUpToInterruption().catch(() => {});
   // A fresh install on a new machine: take the settings back from sync before
   // anything reads them, or the extension comes up looking configured - the
@@ -536,6 +538,12 @@ chrome.alarms.onAlarm.addListener(async (alarm) => alive(async () => {
       return;
     }
     await clearLogOnce('passive');
+    await coolStartOnce(await getConfig()).catch(() => {});   // any alarm: the hold starts before the first read
+    if (await cooling()) {                                   // 1.33.2: cool-down - Telegram and updates only
+      if (alarm.name === TAP_ALARM) await pollTaps();
+      if (alarm.name === UPDATE_ALARM) { await takeKeysFile(); await announceUpdate().catch(() => {}); await checkForUpdate(); }
+      return;
+    }
     if (alarm.name === FEED_ALARM) {
       const cfg = await getConfig();
       // Jitter so the fetch doesn't land on the same second every cycle.
@@ -1627,6 +1635,51 @@ const WALL_BASE_MS = 30 * 60000;
 // resets it to 30 minutes for next time (see clearWallNotice).
 const WALL_MAX_MS = 4 * 3600000;
 /** Is BHW currently refusing us? Both readers sit out while it is. */
+// ---- 1.33.2 cool-down (owner 22 Dec: "don't scrape or do anything ... until i say auto ON it must wait for
+// everything, even HAF"). Nothing touches BHW while it runs: no reads, no PMs, no tabs, auto mode off. Starts by
+// itself once when this version first runs and has NO end time: only "auto on" (or "cool off") ends it.
+export const COOL_KEY = 'coolUntil';
+export async function cooling() {
+  const { [COOL_KEY]: until = 0 } = await chrome.storage.local.get(COOL_KEY);
+  return Date.now() < until ? until : 0;
+}
+const coolWhen = (t, cfg) => t - Date.now() > 365 * 86400000 ? 'you send auto on' : coolWhen2(t, cfg);
+const coolWhen2 = (t, cfg) => new Date(t).toLocaleString('en-GB', { timeZone: zoneOf(cfg), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+async function startCool(cfg, hours, { say = true } = {}) {
+  const until = hours ? Date.now() + hours * 3600000 : Date.now() + 10 * 365 * 86400000;   // 0 = until you say auto on
+  await chrome.storage.local.set({ [COOL_KEY]: until });
+  await setConfig({ autoMode: false }).catch(() => {});
+  for (const l of (await getLeads()).filter((x) => x.autoSendAt && !x.pmSent)) await updateLead(l.threadId, { autoSendAt: 0, autoSendBlocked: 'cool-down: nothing is sent' });
+  await log(`cool-down: nothing touches BHW until ${coolWhen(until, cfg)}`);
+  if (say && cfg.telegramChatId) await telegram.say(cfg.telegramChatId, `🧊 <b>Everything is on hold.</b>\nNo BHW reading, no PMs (HAF and Want to Buy too), no tabs${hours ? ` until <b>${coolWhen(until, cfg)}</b>` : ''}. Auto mode is off and nothing queued will send.\nSend <b>auto on</b> when you want it all back.`).catch(() => {});
+  return until;
+}
+async function coolStartOnce(cfg) {
+  const { coolAuto1332 } = await chrome.storage.local.get('coolAuto1332');
+  if (coolAuto1332) return;
+  await chrome.storage.local.set({ coolAuto1332: Date.now() });
+  await startCool(cfg, 0);
+}
+/** "cool", "cool 48h", "cool off" - '' if the text is not one of them. */
+async function takeCool(text, cfg) {
+  const m = String(text || '').trim().toLowerCase().match(/^\/?cool(?:\s*down)?(?:\s+(off|stop|end|status|(\d{1,3})\s*h(?:ours?|rs?)?))?$/);
+  if (!m) return false;
+  if (/off|stop|end/.test(m[1] || '')) {
+    await chrome.storage.local.remove(COOL_KEY);
+    await log('cool-down ended by hand');
+    await telegram.say(cfg.telegramChatId, '✅ Hold ended. Reading starts again at the normal slow pace. Auto mode stays off until you send auto on.').catch(() => {});
+    return true;
+  }
+  if (m[1] === 'status' || (!m[1] && await cooling())) {
+    const u = await cooling();
+    await telegram.say(cfg.telegramChatId, u ? `🧊 On hold until <b>${coolWhen(u, cfg)}</b>. Send <b>auto on</b> to start again.` : 'Nothing is on hold. Send <b>cool</b> to hold everything.').catch(() => {});
+    return true;
+  }
+  await startCool(cfg, Math.min(168, Number(m[2]) || 0));
+  return true;
+}
+export const __coolForTest = { cooling, startCool, takeCool: (t, cfg) => takeCool(t, cfg), coolStartOnce };
+
 async function walled() {
   const { [WALL_KEY]: until = 0 } = await chrome.storage.local.get(WALL_KEY);
   return Date.now() < until ? until : 0;
@@ -4339,6 +4392,7 @@ export const GUIDE = [
   '',
   '💼 <b>HAF</b>',
   '<b>haf</b> · <b>next</b> · <b>pending</b> · <b>auto on</b> / <b>auto off</b>',
+  '🧊 <b>cool</b> - hold everything (no reading, no PMs) · <b>auto on</b> - start again',
   '',
   '⚙️ <b>status</b> · <b>resume</b> (after you solve a BHW check) · <b>help</b> (everything) · <b>guide</b> (pin this again)'
 ].join('\n');
@@ -5445,6 +5499,22 @@ export async function pollTaps() {
       if (ev.kind === 'tap') await telegram.ackTap(ev.id, 'Not your chat.');
       continue;
     }
+    if (ev.kind === 'reply' && await takeCool(ev.body, cfg)) { done++; continue; }   // 1.33.2
+    if (ev.kind === 'reply' && /^\/?auto\s+on\b/i.test(String(ev.body || '').trim()) && await cooling()) {
+      await chrome.storage.local.remove(COOL_KEY);                  // "auto on" ends the hold, then switches auto mode on below
+      await log('hold ended by "auto on"');
+      await telegram.say(cfg.telegramChatId, '✅ Hold ended - reading at the normal slow pace again.').catch(() => {});
+    }
+    {
+      const cu = await cooling();
+      if (cu) {
+        if (ev.kind === 'tap') { await telegram.ackTap(ev.id, 'On hold - send auto on first. Nothing touches BHW.').catch(() => {}); continue; }
+        if (ev.kind === 'reply' && !/^\/?(status|help|guide|start)\b/i.test(String(ev.body || '').trim())) {
+          await telegram.say(cfg.telegramChatId, `🧊 Everything is on hold until <b>${coolWhen(cu, cfg)}</b> - no BHW reading or sending. Send <b>auto on</b> to start again.`).catch(() => {});
+          done++; continue;
+        }
+      }
+    }
 
     // Reply Radar's own two buttons and its "radar ..." words: answered here, never reaching the lead code below.
     if (ev.kind === 'tap' && (ev.action === 'kc' || ev.action === 'ks')) {   // 1.32: keyword categories
@@ -6469,8 +6539,8 @@ async function runAutoQueueOnce() {
   const leads = await getLeads();
   // Auto mode off still honours the ONE thread you armed with "auto test".
   // 1.33.1: a PM already counting down for a thread that is not Hire a Freelancer (Want to Buy...) is cancelled, never sent.
-  for (const l of auto.dueNow(leads).concat(auto.pending(leads)).filter((x) => auto.notHaf(x, cfg))) {
-    await updateLead(l.threadId, { autoSendAt: 0, autoSendBlocked: 'not a Hire a Freelancer thread - only HAF gets a PM' });
+  for (const l of auto.dueNow(leads).concat(auto.pending(leads)).filter((x) => auto.notHaf(x, cfg) || (cfg.strictScreen !== false && notAJob(x)))) {
+    await updateLead(l.threadId, { autoSendAt: 0, autoSendBlocked: auto.notHaf(l, cfg) ? 'not a Hire a Freelancer thread - only HAF gets a PM' : `not a paid job: ${notAJob(l)}` });
     l.autoSendAt = 0;
   }
   const due = auto.dueNow(leads).filter((l) => cfg.autoMode || l.autoTest);
@@ -6722,6 +6792,7 @@ export async function postLead(lead, cfg, { edited = false, by = '' } = {}) {
 const PM_LOCK_MS = 3 * 60000;
 
 export async function sendDm(lead, cfg, { mode = 'send' } = {}) {
+  if (await cooling()) return { ok: false, error: 'cool-down: nothing is sent to BHW until it ends' };   // 1.33.2
   await hafBusyOn();                                   // side readers wait while HAF sends (1.19)
   try { return await sendDmInner(lead, cfg, { mode }); } finally { await hafBusyOff(); }
 }
@@ -6898,6 +6969,7 @@ function waitForResult(threadId, timeoutMs = 45000) {
  *   mode 'submit' → existing tab (opts.tabId), submit, close
  */
 export async function runInThread(lead, mode, opts = {}) {
+  if (await cooling()) return { ok: false, error: 'cool-down: nothing touches BHW until it ends' };   // 1.33.2
   // 1.33.1 (owner 22 Dec): no public reply is ever typed or posted on a BHW thread - not by itself, not from a tap,
   // not from the dashboard. Typing alone is enough to leave a saved draft on the account. PMs go another way.
   if ((await getConfig()).publicOff !== false) {

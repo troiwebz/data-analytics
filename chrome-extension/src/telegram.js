@@ -16,6 +16,7 @@
 // them means neither is ever truncated by Telegram's 4096-character limit, and
 // you are never copying the public reply when you wanted the PM.
 
+import { notAJob } from './intent.js';
 import * as vault from './vault.js';
 import { plain } from './templates.js';
 
@@ -361,6 +362,7 @@ export async function sendLead(lead, cfg, { onPart } = {}) {
 
   const parts = [];
   const noPublic = cfg.publicOff !== false;   // 1.33.1: only the HAF PM goes to Telegram
+  if (cfg.strictScreen !== false && lead.kind !== 'thread' && notAJob(lead)) return { ids: {}, shown: {}, skipped: notAJob(lead) };   // 1.33.2: no card for a question/discussion
   // 1.33.1: a card only for a thread whose page says Hire a Freelancer or Want to Buy (every BHW link starts /seo/, so the board comes from the breadcrumb)
   if (cfg.hafOnly !== false && (lead.kind === 'thread' || (lead.forum && !/hire a freelancer|want to buy/i.test(String(lead.forum))))) return { ids: {}, shown: {}, skipped: 'not Hire a Freelancer' };
   if (lead.kind === 'thread') { if (!noPublic) parts.push(['public reply', replyMessage(lead)]); }   // one card, no PM
