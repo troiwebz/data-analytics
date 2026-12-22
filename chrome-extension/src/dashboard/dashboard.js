@@ -450,15 +450,14 @@ function detail(l, staged, cfg) {
     ${staged[l.threadId] ? '<div class="sub" style="margin-bottom:8px">⚡ armed in a background tab — Post now fires instantly</div>' : ''}
     <div class="cols">
       <div>
-        <div class="lbl">Public reply</div>
+        <div class="lbl">Public reply (not posted - public replies are removed; copy only)</div>
         <textarea data-draft="${id}" ${done ? 'readonly' : ''}>${esc(plain(edited[l.threadId] ?? l.draft ?? ''))}</textarea>
         <div class="acts">
           <button data-act="copy" data-id="${id}">📋 Copy</button>
           ${done ? `<button data-act="open" data-id="${id}">🔗 Thread</button>
                     <button data-act="undo" data-id="${id}" title="Put it back on the to-do list">↩︎ Undo</button>`
-                 : `<button data-act="fill" data-id="${id}">📝 Open filled</button>`}
-          ${done ? '' : `<button class="go" data-act="post" data-id="${id}">🚀 Post now</button>
-          <button data-act="done" data-id="${id}">✅ I posted it</button>
+                 : ''}
+          ${done ? '' : `<button data-act="done" data-id="${id}">✅ I posted it</button>
           <button class="warn" data-act="skip" data-id="${id}">⏭ Skip</button>`}
         </div>
       </div>
@@ -502,7 +501,7 @@ function detailThread(l, cfg) {
   const answer = plain(edited[l.threadId] ?? l.draftApproved ?? (l.draft || l.claudeReply?.text) ?? '');
   return `<tr class="detail"><td colspan="${cols().length}">
     <div class="sub" style="margin-bottom:8px"><span class="tag ${esc(l.intent || 'INFO')}">${esc(l.intent || 'INFO')}</span> ${why}
-      · ${esc(l.sourceLabel || '')}${l.forum ? ' · ' + esc(l.forum) : ''} · <b>public reply only, no PM</b></div>
+      · ${esc(l.sourceLabel || '')}${l.forum ? ' · ' + esc(l.forum) : ''} · <b>no PM, no public reply (removed)</b></div>
     ${post ? `<div class="snip">${esc(post)}</div>` : ''}
     ${said}
     <div>
@@ -516,7 +515,6 @@ function detailThread(l, cfg) {
         <button data-act="open" data-id="${id}">🔗 Thread</button>
         ${done ? `<button data-act="undo" data-id="${id}" title="Put it back on the to-do list">↩︎ Undo</button>`
                : `<button data-act="save" data-id="${id}" title="Keep this answer on the lead and on its Telegram card">💾 Save answer</button>
-                  <button class="go" data-act="post" data-id="${id}">🚀 Post now</button>
                   <button data-act="done" data-id="${id}">✅ I posted it</button>
                   <button class="warn" data-act="skip" data-id="${id}">⏭ Skip</button>`}
       </div>

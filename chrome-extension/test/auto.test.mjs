@@ -9,7 +9,7 @@ const ok = (n, c, e = '') => { if (c) console.log('  ok  ' + n); else { fails++;
 const since = new Date(Date.now() - 3600000).toISOString();
 const cfg = { autoMode: true, autoModeMinScore: 0, autoModeSince: since };
 
-const good = { threadId: '1', title: 'Need a Google Ads manager', author: 'buyer1', status: 'SENT', score: 5, category: 'ads',
+const good = { threadId: '1', title: 'Need a Google Ads manager', author: 'buyer1', status: 'SENT', forum: 'Hire a Freelancer', forumNode: '76', score: 5, category: 'ads',
                dm: 'Hi buyer,\n\nlines\n\nThanks', draft: 'A public reply.',
                foundAt: new Date().toISOString(),
                body: 'The buyer wrote this, and it was actually read.',
@@ -22,7 +22,7 @@ ok('a screened, fresh HAF lead may send its PM', why({}) === null, why({}));
 ok('a public reply already posted by hand does not stop the PM', why({ status: 'POSTED' }) === null, why({ status: 'POSTED' }));
 
 // --- private message only, HAF only -------------------------------------
-ok('a thread from the other sources is never auto-messaged', /public reply only|only HAF gets a PM/.test(why({ kind: 'thread' }) || ''), why({ kind: 'thread' }));
+ok('a thread from the other sources is never auto-messaged', /public reply only|only HAF gets a PM|not a Hire a Freelancer/.test(why({ kind: 'thread' }) || ''), why({ kind: 'thread' }));
 ok('a PM already sent is not sent again', /already sent/.test(why({ pmSent: true }) || ''));
 ok('no PM text, nothing to send', /no PM drafted/.test(why({ dm: '', dmApproved: '' }) || ''));
 ok('the text you approved counts as the PM', why({ dm: '', dmApproved: 'Approved text' }) === null);
@@ -37,6 +37,7 @@ ok('an auto test ignores the window', why({ postedAt: '2020-01-01T00:00:00Z', fo
 
 // --- the Claude screen ----------------------------------------------------
 ok('a post that was never read cannot have been screened', /never read/.test(why({ body: '' }) || ''), why({ body: '' }));
+ok('1.34.0: a lead whose board is unknown (thread page not opened) never auto-sends', /board unknown/.test(why({ forum: '', forumNode: '' }) || ''), why({ forum: '', forumNode: '' }));
 ok('and no score can buy its way past that', why({ body: '', score: 999 }) !== null);
 ok('no Claude lines means no screen', /did not screen/.test(why({ aiSpecifics: null }) || ''), why({ aiSpecifics: null }));
 ok('and it says why Claude was absent', /no Claude key set/.test(why({ aiSpecifics: null, draftedByNote: 'no Claude key set' }) || ''));

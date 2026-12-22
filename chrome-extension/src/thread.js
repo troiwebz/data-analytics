@@ -85,7 +85,9 @@ export function parseThread(html) {
   // "Home › Forums › The Marketplace › SEO - Packages" -> forum "SEO - Packages".
   const forum = crumbs.length ? crumbs[crumbs.length - 1] : '';
   const section = crumbs.slice(2).join(' › ');
-  return { body: posts[0].text, replies: posts.slice(1), startedAt, forumNode, forum, section };
+  // 1.34.0: who started the thread (the header's username) and who wrote the first post - the PM check compares these to the PM's recipient.
+  const starter = text((String(html || '').match(/class="p-description"[\s\S]*?class="username[^"]*"[^>]*>([\s\S]*?)<\/a>/) || [])[1] || '').trim();
+  return { body: posts[0].text, replies: posts.slice(1), startedAt, forumNode, forum, section, starter, firstAuthor: posts[0].author };
 }
 
 /**

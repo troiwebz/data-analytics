@@ -1,4 +1,6 @@
-// "Open filled" fills the thread, and the tab STAYS OPEN.
+// 1.34.0 (owner 22 Dec): "Open filled" / "Post now" from the dashboard no longer exist - public replies are
+// removed. Old dashboards that still send these commands get a refusal, and no tab is opened, nothing typed.
+// (History: "Open filled" fills the thread, and the tab STAYS OPEN.)
 //
 // The bug: the dashboard marked the row POSTED the moment it filled, and the
 // `mark` handler's cleanup closes any staged tab for that thread - which was
@@ -8,7 +10,7 @@
 //
 // Now the row goes FILLED, not POSTED, and turns POSTED off the real event -
 // the reply appearing on the thread. Neither closer touches a tab you opened.
-const bags = { local: { config: { publicOff: false } } };   // 1.33.1: this tests the (now switched-off) public fill path
+const bags = { local: { config: { publicOff: false } } };   // an old stored publicOff:false must change nothing
 const clone = (v) => (v === undefined ? undefined : structuredClone(v));
 
 let closed = [], created = [], nextTabId = 500;
@@ -89,113 +91,14 @@ const lead = (id) => ({ threadId: id, title: 'thread ' + id, author: 'buyer' + i
                         url: `https://www.blackhatworld.com/threads/x.${id}/`, draft: 'Hi there,\n\nA reply.', status: 'SENT' });
 bags.local.recentLeads = [lead('a'), lead('b'), lead('c')];
 
-// ---- Open filled ----------------------------------------------------------
+// ---- the dashboard's old public buttons are refused ------------------------------
 globalThis.__fillingId = 'a';
 const r = await send({ cmd: 'fill-thread', lead: lead('a') });
-ok('the fill succeeds', r?.ok === true, JSON.stringify(r));
-const tab = created[created.length - 1].id;
-ok('the tab it opened is NOT closed', !closed.includes(tab), `closed: ${JSON.stringify(closed)}`);
-ok('and it opens in front, where the editor can take focus', created[created.length - 1].active === true);
-
-let l = await leadOf('a');
-ok('the row says filled, not posted', l.status === 'FILLED', l.status);
-ok('so nothing claims a reply you have not sent', l.status !== 'POSTED');
-ok('and it does not count against your daily replies yet', (await getRateState()).count === 0,
-   String((await getRateState()).count));
-ok('the tab is remembered as yours', (await getStaged()).a?.by === 'you', JSON.stringify((await getStaged()).a));
-
-// The exact chain that closed the tab: something marks the row POSTED while
-// your filled tab is open. The `mark` cleanup used to close it. It must not
-// touch a tab you opened, however the mark got there.
-await send({ cmd: 'mark', threadId: 'a', status: 'POSTED', detail: 'marked by hand' });
-ok('marking it posted by hand does not close the tab you opened', !closed.includes(tab), JSON.stringify(closed));
-// Put it back to filled for the rest of the walk-through.
-bags.local.recentLeads = (await getLeads()).map((x) => (x.threadId === 'a' ? { ...x, status: 'FILLED' } : x));
-bags.local.stagedTabs = { a: { tabId: tab, at: Date.now(), title: 'thread a', by: 'you' } };
-
-// A tab the watcher armed is different: marking that one done does close it,
-// because nobody is sitting in it.
-bags.local.stagedTabs.w = { tabId: 902, at: Date.now(), title: 'thread w', by: 'watcher' };
-bags.local.recentLeads = [...(await getLeads()), { threadId: 'w', title: 'thread w', status: 'SENT' }];
-await send({ cmd: 'mark', threadId: 'w', status: 'POSTED' });
-ok('a tab the watcher armed is still closed on marking', closed.includes(902), JSON.stringify(closed));
-
-// ---- 20-minute reaper -----------------------------------------------------
-// Backdate it well past the expiry and run the reaper.
-const staged = await getStaged();
-staged.a.at = Date.now() - 60 * 60000;
-bags.local.stagedTabs = staged;
-await bg.expireStaged();
-ok('the 20-minute reaper leaves your own tab alone', !closed.includes(tab), `closed: ${JSON.stringify(closed)}`);
-ok('and it is still filled', (await leadOf('a')).status === 'FILLED');
-
-// A tab the watcher armed by itself is still reaped - that is what it is for.
-bags.local.stagedTabs = { b: { tabId: 901, at: Date.now() - 60 * 60000, title: 'thread b', by: 'watcher' } };
-await bg.expireStaged();
-ok('a tab the watcher armed is still reaped', closed.includes(901), JSON.stringify(closed));
-
-// ---- the reply actually landing -------------------------------------------
-// Clear the counter the hand-marks above moved, so the numbers below are only
-// about a reply landing.
-bags.local.rateState = { ...(bags.local.rateState || {}), count: 0 };
-bags.local.recentLeads = (await getLeads()).map((x) => (x.threadId === 'a' ? { ...x, status: 'FILLED' } : x));
-bags.local.stagedTabs = { a: { tabId: tab, at: Date.now(), title: 'thread a', by: 'you' } };
-await send({ cmd: 'reply-landed', threadId: 'a', postUrl: 'https://www.blackhatworld.com/threads/x.a/post-77' });
-l = await leadOf('a');
-ok('once the reply lands the row turns posted', l.status === 'POSTED', l.status);
-ok('and the real post link is saved', l.postUrl.endsWith('/post-77'), l.postUrl);
-ok('now it counts against your daily replies', (await getRateState()).count === 1, String((await getRateState()).count));
-ok('the tab is still not closed - it is yours to read', !closed.includes(tab), JSON.stringify(closed));
-ok('and it is no longer held as staged', !(await getStaged()).a, JSON.stringify(await getStaged()));
-
-// Landing twice must not double-count.
-await send({ cmd: 'reply-landed', threadId: 'a', postUrl: 'https://x/post-77' });
-ok('the same reply landing twice counts once', (await getRateState()).count === 1);
-
-// ---- a page reload onto the post, instead of an AJAX insert ---------------
-globalThis.__fillingId = 'c';
-await send({ cmd: 'fill-thread', lead: lead('c') });
-const cTab = created[created.length - 1].id;
-ok('a fresh fill is filled', (await leadOf('c')).status === 'FILLED');
-for (const f of onUpdated) await f(cTab, { url: 'https://www.blackhatworld.com/threads/x.c/post-91' });
-ok('a reload onto the new post also counts as landed', (await leadOf('c')).status === 'POSTED',
-   (await leadOf('c')).status);
-ok('with that post link', (await leadOf('c')).postUrl.endsWith('/post-91'), (await leadOf('c')).postUrl);
-
-// Reading someone else's post permalink in a filled tab must not count as
-// yours, and neither must a post in a different thread.
-globalThis.__fillingId = 'd';
-bags.local.recentLeads = [...(await getLeads()), { ...lead('d'), status: 'SENT' }];
-await send({ cmd: 'fill-thread', lead: lead('d') });
-const dTab = created[created.length - 1].id;
-for (const f of onUpdated) await f(dTab, { url: 'https://www.blackhatworld.com/threads/other.99/post-12' });
-ok('a post in another thread does not count as your reply', (await leadOf('d')).status === 'FILLED',
-   (await leadOf('d')).status);
-for (const f of onUpdated) await f(dTab, { url: 'https://www.blackhatworld.com/threads/x.d/post-12' });
-ok('a post in the thread you filled does count', (await leadOf('d')).status === 'POSTED', (await leadOf('d')).status);
-
-// A row you never filled cannot be marked posted by a stray landing.
-await send({ cmd: 'reply-landed', threadId: 'b', postUrl: 'https://x/post-5' });
-ok('a row you never filled is left alone', (await leadOf('b')).status !== 'POSTED', (await leadOf('b')).status);
-
-// ---- closing the tab without posting -------------------------------------
-globalThis.__fillingId = 'b';
-bags.local.recentLeads = (await getLeads()).map((x) => (x.threadId === 'b' ? { ...x, status: 'SENT' } : x));
-await send({ cmd: 'fill-thread', lead: lead('b') });
-const bTab = created[created.length - 1].id;
-ok('filled', (await leadOf('b')).status === 'FILLED');
-const countBefore = (await getRateState()).count;
-await onRemoved(bTab);
-const back = await leadOf('b');
-ok('closing the tab without posting puts it back on the to-do list', back.status === 'SENT', back.status);
-ok('and it costs no daily slot', (await getRateState()).count === countBefore,
-   `${(await getRateState()).count} vs ${countBefore}`);
-ok('and it is no longer staged', !(await getStaged()).b, JSON.stringify(await getStaged()));
-
-// Closing the tab after the reply landed must NOT undo the posted row.
-await onRemoved(cTab);
-ok('closing the tab after posting keeps it posted', (await leadOf('c')).status === 'POSTED',
-   (await leadOf('c')).status);
+ok('Open filled is refused', r?.ok === false && /removed/.test(r?.error || ''), JSON.stringify(r));
+const p = await send({ cmd: 'post-direct', lead: lead('b'), edited: false });
+ok('Post now is refused', p?.ok === false && /removed/.test(p?.error || ''), JSON.stringify(p));
+ok('no tab was opened', created.length === 0, JSON.stringify(created));
+ok('the rows are untouched', (await leadOf('a')).status === 'SENT' && (await leadOf('b')).status === 'SENT');
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

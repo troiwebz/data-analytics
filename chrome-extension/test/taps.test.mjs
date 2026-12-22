@@ -93,6 +93,7 @@ globalThis.fetch = async (url, opts) => {
 };
 
 const bg = await import('../src/background.js');
+bg.__setPmPageReaderForTest((l) => ({ forumNode: '76', forum: 'Hire a Freelancer', starter: l.author }));   // 1.34.0: stand-in thread page (HAF, started by the PM recipient)
 // 1.32.4: the inbox is read in a real tab; here the tab shows what this file's fetch mock serves for that URL.
 (await import('../src/messages.js')).setPageReader(async (u) => { const r = await globalThis.fetch(u, {}); return r && r.ok ? ((await r.text()) || '<html><body></body></html>') : ''; });
 const T = await import('../src/telegram.js');
@@ -110,7 +111,7 @@ await setConfig({ enabled: true, telegramEnabled: true, telegramChatId: '999', t
                   maxDmsPerDay: 8, minSecondsBetweenDms: 0 });
 
 const lead = (id, over = {}) => ({
-  threadId: id, title: 'thread ' + id, author: 'buyer' + id, url: `https://bhw/threads/x.${id}/`,
+  threadId: id, title: 'thread ' + id, author: 'buyer' + id, forum: 'Hire a Freelancer', forumNode: '76', url: `https://bhw/threads/x.${id}/`,
   draft: 'We have done this before.\n\nSent you a PM.', dm: 'Hi buyer,\n\nlines\n\nThanks!!',
   dmTitle: 'thread ' + id, status: 'SENT', ...over
 });
@@ -377,7 +378,7 @@ await setConfig({ telegramApprovals: true });      // the block above turned the
   store.recentLeads = [ready('n2')];
   for (const by of ['', 'night', 'auto', 'approval', 'timer', undefined]) {
     const r = await bg.postLead((await getLeads())[0], await (await import('../src/config.js')).getConfig(), by === undefined ? {} : { by });
-    ok(`a public reply asked for by "${by ?? 'nobody'}" is refused`, r.ok === false && r.blocked === true && /only ever posted by your tap/.test(r.error), JSON.stringify(r));
+    ok(`a public reply asked for by "${by ?? 'nobody'}" is refused`, r.ok === false && r.blocked === true && /removed/.test(r.error), JSON.stringify(r));
   }
   ok('and nothing was posted by any of them', (await getLeads())[0].status !== 'POSTED', (await getLeads())[0].status);
 

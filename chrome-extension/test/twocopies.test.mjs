@@ -78,6 +78,7 @@ globalThis.fetch = async (url, opts) => {
 };
 
 const bg = await import('../src/background.js');
+bg.__setPmPageReaderForTest((l) => ({ forumNode: '76', forum: 'Hire a Freelancer', starter: l.author }));   // 1.34.0: stand-in thread page (HAF, started by the PM recipient)
 const T = await import('../src/telegram.js');
 const { setConfig, getConfig } = await import('../src/config.js');
 const { getLeads, getRateState } = await import('../src/store.js');

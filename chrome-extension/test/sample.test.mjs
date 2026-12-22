@@ -44,6 +44,7 @@ globalThis.fetch = async (url, opts) => {
 const { sampleThread, unscored } = await import('../src/sample.js');
 const { matchLead } = await import('../src/matcher.js');
 const bg = await import('../src/background.js');
+bg.__setPmPageReaderForTest((l) => ({ forumNode: '76', forum: 'Hire a Freelancer', starter: l.author }));   // 1.34.0: stand-in thread page (HAF, started by the PM recipient)
 const T = await import('../src/telegram.js');
 const { DEFAULT_CONFIG } = await import('../src/config.js');
 
@@ -70,10 +71,9 @@ sent = [];
 const halves = [];
 await T.sendLead(lead, cfg, { onPart: (n, e) => !e && halves.push(n) });
 
-ok('both halves go out', halves.length === 2, halves.join(' + '));
-ok('the PM is one of them', halves.includes('PM'), halves.join(' + '));
-ok('the public reply is the other', halves.includes('public reply'), halves.join(' + '));
-ok('two Telegram messages, no more', sent.length === 2, String(sent.length));
+ok('the PM goes out', halves.length === 1 && halves[0] === 'PM', halves.join(' + '));
+ok('1.34.0: no public reply half', !halves.includes('public reply'), halves.join(' + '));
+ok('one Telegram message, no more', sent.length === 1, String(sent.length));
 ok('both to the configured chat', sent.every((x) => x.body.chat_id === '881266'));
 
 const pm = sent.find((x) => /PM|inbox/i.test(x.body.text));

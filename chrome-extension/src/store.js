@@ -355,3 +355,25 @@ export async function repairJumpLinks() {
   await chrome.storage.local.set({ [LEADS_KEY]: next, linkFix1: Date.now() });
   return { fixed, reread };
 }
+
+/**
+ * One-off fresh start (1.34.0): every old lead still waiting - not PM'd, not
+ * posted, not skipped - is closed as EXPIRED and marked cleared, so nothing
+ * from the old list is ever sent (auto or by tapping an old card). Countdowns
+ * stop, staged tabs are forgotten. Sent history is kept for duplicate checks.
+ */
+export async function freshStartOnce(tag = 'fresh1340') {
+  const { [LEADS_KEY]: prev, [tag]: done } = await chrome.storage.local.get([LEADS_KEY, tag]);
+  if (done) return { cleared: 0, already: true };
+  const at = new Date().toISOString();
+  let cleared = 0;
+  const next = (Array.isArray(prev) ? prev : []).map((l) => {
+    if (!l || l.pmSent || ['POSTED', 'SKIPPED', 'EXPIRED', 'SENT'].includes(l.status)) return l;
+    cleared++;
+    return { ...l, status: 'EXPIRED', clearedAt: at, staged: false, autoSendAt: 0, autoPostAt: 0,
+      autoSendHeld: false, pmHeld: false, autoSendBlocked: 'old list cleared (fresh start)' };
+  });
+  const staged = await getStaged();
+  await chrome.storage.local.set({ [LEADS_KEY]: next, [STAGED_KEY]: {}, [tag]: Date.now() });
+  return { cleared, stagedTabs: Object.values(staged).map((e) => e.tabId).filter(Boolean) };
+}

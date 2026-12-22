@@ -16,7 +16,7 @@
 // them means neither is ever truncated by Telegram's 4096-character limit, and
 // you are never copying the public reply when you wanted the PM.
 
-import { notAJob } from './intent.js';
+import { notAJob, boardVerdict } from './intent.js';
 import * as vault from './vault.js';
 import { plain } from './templates.js';
 
@@ -177,13 +177,9 @@ export function keyboard(lead, kind, cfg) {
   const id = String(lead.threadId || '');
   if (!id || id === 'sample') return undefined;        // a sample must never post
 
-  // A thread from a watched forum or the site-wide feed: public reply only.
-  // There is no PM button because an unsolicited PM there is what gets an
-  // account banned, and Post only appears once you have given it an answer.
+  // A thread from a watched forum or the site-wide feed: no PM, and (1.34.0) no public reply either.
   if (lead.kind === 'thread') {
-    const top = [{ text: '📋 Material', callback_data: `o:${id}` }];
-    if (String(lead.draftApproved || lead.draft || '').trim()) top.unshift({ text: '🚀 Post Public Now', callback_data: `p:${id}` });
-    return { inline_keyboard: [top, [{ text: '✍️ My answer', callback_data: `e:${id}` }, { text: '⏭ Skip', callback_data: `s:${id}` }]] };
+    return { inline_keyboard: [[{ text: '📋 Material', callback_data: `o:${id}` }, { text: '⏭ Skip', callback_data: `s:${id}` }]] };
   }
 
   // A lead counting down to an unattended post leads with the way to stop it -
@@ -200,18 +196,6 @@ export function keyboard(lead, kind, cfg) {
       ]
     };
   }
-  const counting = lead.autoPostAt && !lead.autoHeld;
-  if (counting) {
-    return {
-      inline_keyboard: [
-        [{ text: '✋ Hold', callback_data: `h:${id}` }],
-        [{ text: '🚀 Post Public Now', callback_data: `p:${id}` },
-         { text: '⏭ Skip', callback_data: `s:${id}` }],
-        [{ text: '✏️ Edit Post', callback_data: `e:${id}` }]
-      ]
-    };
-  }
-
   // A PM already in your BHW message list loses its send button. Leaving it
   // there invites a tap that can only be refused, and the refusal arrives
   // seconds later on a card that still looks sendable - better that the card
@@ -222,12 +206,9 @@ export function keyboard(lead, kind, cfg) {
   // at can do the whole job. There is no "I posted it" button: a reply is
   // marked posted when it actually lands on the thread, whether you tapped it
   // here or pressed Post reply in the browser yourself.
-  const pub = cfg.publicOff === false;          // 1.33.1: no public buttons unless public replies are switched back on
-  const top = pub ? [{ text: '🚀 Post Public Now', callback_data: `p:${id}` }] : [];
-  if (!pmGone) top.push({ text: '✉️ Post DM Now', callback_data: `d:${id}` });
-
-  const mid = pub ? [{ text: '✏️ Edit Post', callback_data: `e:${id}` }] : [];
-  if (!pmGone) mid.push({ text: '✏️ Edit DM', callback_data: `m:${id}` });
+  // 1.34.0: public replies are removed - PM buttons only.
+  const top = pmGone ? [] : [{ text: '✉️ Post DM Now', callback_data: `d:${id}` }];
+  const mid = pmGone ? [] : [{ text: '✏️ Edit DM', callback_data: `m:${id}` }];
 
   const rows = [top, mid].filter((r) => r.length);
   if (pmGone && lead.pmUrl) rows.push([{ text: '✅ PM already sent — open it', url: lead.pmUrl }]);
@@ -358,18 +339,13 @@ export async function resend(lead, cfg, kind) {
 export async function sendLead(lead, cfg, { onPart } = {}) {
   const chatId = cfg.telegramChatId;
   if (!chatId) throw new Error('No Telegram chat id saved.');
-  const what = cfg.telegramSend || 'both';
-
   const parts = [];
-  const noPublic = cfg.publicOff !== false;   // 1.33.1: only the HAF PM goes to Telegram
   if (cfg.strictScreen !== false && lead.kind !== 'thread' && notAJob(lead)) return { ids: {}, shown: {}, skipped: notAJob(lead) };   // 1.33.2: no card for a question/discussion
-  // 1.33.1: a card only for a thread whose page says Hire a Freelancer or Want to Buy (every BHW link starts /seo/, so the board comes from the breadcrumb)
-  if (cfg.hafOnly !== false && (lead.kind === 'thread' || (lead.forum && !/hire a freelancer|want to buy/i.test(String(lead.forum))))) return { ids: {}, shown: {}, skipped: 'not Hire a Freelancer' };
-  if (lead.kind === 'thread') { if (!noPublic) parts.push(['public reply', replyMessage(lead)]); }   // one card, no PM
-  else {
-    if (what !== 'reply' || noPublic) parts.push(['PM', pmMessage(lead)]);
-    if (what !== 'pm' && !noPublic) parts.push(['public reply', replyMessage(lead)]);
-  }
+  // 1.34.0: a card only when the thread page was read and says Hire a Freelancer or Want to Buy.
+  // Every BHW link starts /seo/, so the board comes from the page's breadcrumb. Board unknown = no card.
+  const board = boardVerdict(lead);
+  if (board) return { ids: {}, shown: {}, skipped: board };
+  parts.push(['PM', pmMessage(lead)]);   // the PM card only - public replies are removed
 
   const failed = [];
   // Which message holds which card. Kept so a card can be corrected later - a
@@ -439,6 +415,7 @@ export async function sendLeads(leads, cfg, { max = MAX_PER_POLL } = {}) {
   // must stamp ONLY these: a poll that finds 33 threads sends six, and marking
   // the other 27 as announced silenced them for ever.
   const sentIds = [];
+  const unread = [];   // 1.34.0: leads whose thread page was not read - the board is unknown
   // `max` defaults to the automatic-feed cap. Every caller that means "one
   // quiet burst, not a flood" can just take the default; a caller answering
   // something you explicitly asked for right now can raise it - the cap this
@@ -448,6 +425,7 @@ export async function sendLeads(leads, cfg, { max = MAX_PER_POLL } = {}) {
   for (const lead of leads.slice(0, max)) {
     try {
       const r = await sendLead(lead, cfg, { onPart: () => parts++ });
+      if (/board unknown/.test(r?.skipped || '')) unread.push(lead);   // 1.34.0: told below, not dropped silently
       if (r?.ids && Object.keys(r.ids).length) cards[String(lead.threadId)] = r.ids;
       if (r?.shown) approved[String(lead.threadId)] = r.shown;
       sentIds.push(String(lead.threadId));
@@ -458,6 +436,14 @@ export async function sendLeads(leads, cfg, { max = MAX_PER_POLL } = {}) {
       errors.push(`"${String(lead.title || lead.threadId).slice(0, 40)}" ${e.message}`);
       if (errors.length >= 3) break;               // systemic; stop hammering
     }
+  }
+  if (unread.length) {
+    const esc = (t) => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    try {
+      await call('sendMessage', { chat_id: cfg.telegramChatId, parse_mode: 'HTML', disable_web_page_preview: true,
+        text: `⚠️ ${unread.length} new thread(s) stopped here: I could not open the thread page, so I cannot confirm it is Hire a Freelancer / Want to Buy. No card, no PM.\n\n`
+          + unread.slice(0, 8).map((l) => `• <a href="${esc(l.url)}">${esc(String(l.title || l.threadId).slice(0, 80))}</a>`).join('\n') });
+    } catch { /* the warning is best effort; the lead is still not messaged */ }
   }
   const error = errors.join(' · ');
   const skipped = Math.max(0, leads.length - max);

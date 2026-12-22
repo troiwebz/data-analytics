@@ -16,7 +16,8 @@ globalThis.setTimeout = (f, ms, ...a) => realST(f, Math.min(Number(ms) || 0, 3),
 const now = Date.now();
 const mAgo = (m) => new Date(now - m * 60000).toISOString();
 let seq = 1000;
-const R = (title, o = {}) => { const id = String(o.id ?? ++seq); return { threadId: id, url: `https://www.blackhatworld.com/seo/t.${id}/`, title, author: 'starter', lastPoster: 'x',
+const byId = {};   // 1.34.0: the thread page says the real board, so a thread read answers from the row
+const R = (title, o = {}) => { const id = String(o.id ?? ++seq); return byId[id] = { threadId: id, url: `https://www.blackhatworld.com/seo/t.${id}/`, title, author: 'starter', lastPoster: 'x',
   forum: o.forum ?? 'Black Hat SEO', forumNode: '28', startedAt: mAgo(o.m ?? 20), lastActivityAt: mAgo(o.m ?? 20), replyCount: o.rep ?? 1, sticky: false, locked: false, mine: false, lastMine: false }; };
 const page = (n, mk) => Array.from({ length: n }, (_, i) => mk(i));
 let whatsNew = {};     // url -> rows
@@ -36,6 +37,7 @@ globalThis.chrome = {
   scripting: { executeScript: async ({ target, func }) => {
     const url = tabUrl[target.tabId];
     if (func.name === 'isChallengePage') return [{ result: false }];
+    if (func.name === 'extractThread') { const r = byId[(url.match(/\.(\d+)\/?$/) || [])[1]]; return [{ result: r ? { body: r.title, replies: [], forum: r.forum, forumNode: /want to buy/i.test(r.forum) ? '92' : /hire a freelancer/i.test(r.forum) ? '76' : '28', starter: r.author, firstAuthor: r.author, page: 1, loggedIn: true } : { body: '', replies: [] } }]; }
     if (blockAt && url.includes(blockAt)) return [{ result: { blocked: 'BHW blocked the page: Just a moment...' } }];
     if (func.name === 'extractForumList') return [{ result: { boards: [{ slug: 'white-hat-seo', id: '29', name: 'White Hat SEO' }, { slug: 'local-seo', id: '52', name: 'Local SEO' }, { slug: 'blogging', id: '16', name: 'Blogging' }], loggedIn: true } }];
     if (func.name === 'extractRadarSearch') return [{ result: { rows: [R('Looking for local SEO expert', { id: 7001, forum: 'Hire a Freelancer' }), R('How to rank GMB in 2026?', { id: 7002 })], loggedIn: true } }];
@@ -66,6 +68,7 @@ globalThis.fetch = async (url, opts) => {
 };
 const { DEFAULT_CONFIG, CONFIG_VERSION, migrateConfig } = await import('../src/config.js');
 const bg = await import('../src/background.js');
+bg.__setPmPageReaderForTest((l) => ({ forumNode: '76', forum: 'Hire a Freelancer', starter: l.author }));   // 1.34.0: stand-in thread page (HAF, started by the PM recipient)
 let fails = 0;
 const ok = (n, c, e) => { if (!c) fails++; console.log(`${c ? '  ok' : 'FAIL'}  ${n}${c || e === undefined ? '' : `  -> ${JSON.stringify(e).slice(0, 400)}`}`); };
 const msgs = () => tg.filter((m) => m.method === 'sendMessage');

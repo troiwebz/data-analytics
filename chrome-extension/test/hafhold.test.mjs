@@ -42,6 +42,7 @@ globalThis.fetch = async (url, opts) => {
 const { DEFAULT_CONFIG, CONFIG_VERSION } = await import('../src/config.js');
 const browse = await import('../src/browse.js');
 const bg = await import('../src/background.js');
+bg.__setPmPageReaderForTest((l) => ({ forumNode: '76', forum: 'Hire a Freelancer', starter: l.author }));   // 1.34.0: stand-in thread page (HAF, started by the PM recipient)
 let fails = 0;
 const ok = (n, c, e) => { if (!c) fails++; console.log(`${c ? '  ok' : 'FAIL'}  ${n}${c || e === undefined ? '' : `  -> ${JSON.stringify(e).slice(0, 300)}`}`); };
 
@@ -67,7 +68,7 @@ globalThis.setTimeout = realSetTimeout;
 bags.local.vault = { tgToken: '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef', savedAt: 1 };
 bags.local.config = { ...DEFAULT_CONFIG, configVersion: CONFIG_VERSION, enabled: true, telegramEnabled: true, telegramChatId: '999', autoMode: true, autoModeSince: new Date(Date.now() - 86400000).toISOString(), minSecondsBetweenDms: 0, bhwUsername: 'bargainbed' };
 const lead = (id) => ({ threadId: String(id), title: `Need casino ads ${id}`, author: 'buyer' + id, url: `https://www.blackhatworld.com/seo/x.${id}/`, postedAt: new Date(Date.now() - 3600000).toISOString(), foundAt: new Date().toISOString(), status: 'SENT',
-  dm: 'Hi, saw your thread.', dmTitle: 'Need casino ads', body: 'need casino ads', aiSpecifics: { tips: ['a', 'b', 'c'], pm: 'yes' }, autoRules: 4, autoSendAt: Date.now() - 1000, dmLint: { ok: true, errors: [] } });
+  forum: 'Hire a Freelancer', forumNode: '76', dm: 'Hi, saw your thread.', dmTitle: 'Need casino ads', body: 'need casino ads', aiSpecifics: { tips: ['a', 'b', 'c'], pm: 'yes' }, autoRules: 4, autoSendAt: Date.now() - 1000, dmLint: { ok: true, errors: [] } });
 bags.local.recentLeads = [lead(501), lead(502)];
 // a. the inbox stays behind Cloudflare even in a tab
 globalThis.__inbox = () => ({ ok: false, status: 403, text: async () => '<title>Just a moment...</title>' }); globalThis.__tabStillChallenge = true;

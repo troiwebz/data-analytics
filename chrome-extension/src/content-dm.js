@@ -42,8 +42,18 @@
     // The recipient usually arrives prefilled from ?to=; set it if not, or if
     // it somehow belongs to someone else.
     const rec = pick(S.dmRecipients, form);
-    if (rec && author && !rec.value.toLowerCase().includes(String(author).toLowerCase())) {
+    if (rec && author && String(rec.value || '').trim().replace(/[,;\s]+$/, '').toLowerCase() !== String(author).trim().toLowerCase()) {
       setInput(rec, author);
+    }
+    // 1.34.0 (owner 22 Dec): the right person, exactly. The To box must hold this one name and nothing else -
+    // not a longer name that contains it, not a second recipient. Otherwise nothing is sent.
+    const nameOf = (x) => String(x || '').trim().replace(/^@/, '').toLowerCase();
+    const box = form.querySelector('input[name="recipients"]') || rec;   // the real field the forum submits
+    const names = box ? String(box.value || '').split(/[,;\n]/).map(nameOf).filter(Boolean) : [];
+    if (!author) return { ok: false, error: 'no recipient given - not sending' };
+    if (!box) return { ok: false, error: 'could not find the To box on the PM page - not sending' };
+    if (names.length !== 1 || names[0] !== nameOf(author)) {
+      return { ok: false, error: `the To box says "${String(box.value || '').trim().slice(0, 60)}", not exactly ${author} - not sending` };
     }
 
     // The subject is ALWAYS overwritten, never left alone because something is

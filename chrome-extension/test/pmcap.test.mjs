@@ -41,6 +41,7 @@ globalThis.fetch = async (url, opts) => {
 };
 const { migrateConfig, getConfig, DEFAULT_CONFIG, CONFIG_VERSION } = await import('../src/config.js');
 const bg = await import('../src/background.js');
+bg.__setPmPageReaderForTest((l) => ({ forumNode: '76', forum: 'Hire a Freelancer', starter: l.author }));   // 1.34.0: stand-in thread page (HAF, started by the PM recipient)
 let fails = 0;
 const ok = (n, c, e) => { if (!c) fails++; console.log(`${c ? '  ok' : 'FAIL'}  ${n}${c || e === undefined ? '' : `  -> ${JSON.stringify(e).slice(0, 300)}`}`); };
 
@@ -77,7 +78,7 @@ const today = new Date().toLocaleDateString('en-CA');
 bags.local.rateState = { day: today, count: 0, dmCount: 8, lastDmAt: Date.now() - 3600000 };
 const lead = { threadId: '1851999', title: 'Need Expert SEO Vendor for Gambling Keywords', author: 'Miniyums', url: 'https://www.blackhatworld.com/seo/x.1851999/',
   postedAt: new Date(Date.now() - 3600000).toISOString(), foundAt: new Date().toISOString(), status: 'SENT', dm: 'Hi Miniyums, saw your thread.', dmTitle: 'Need Expert SEO Vendor',
-  body: 'need seo vendor', aiSpecifics: { tips: ['We do this.', 'We do that.', 'We check it.'], pm: 'yes' }, autoRules: 4, autoSendAt: Date.now() - 1000, dmLint: { ok: true, errors: [] } };
+  forum: 'Hire a Freelancer', forumNode: '76', body: 'need seo vendor', aiSpecifics: { tips: ['We do this.', 'We do that.', 'We check it.'], pm: 'yes' }, autoRules: 4, autoSendAt: Date.now() - 1000, dmLint: { ok: true, errors: [] } };
 bags.local.recentLeads = [lead];
 sent = [];
 const r1 = await bg.runAutoQueue();

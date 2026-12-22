@@ -11,7 +11,7 @@ export function sampleThread(now = Date.now()) {
   return {
     threadId: 'sample',
     title: 'Need local citations for a Dubai clinic, also ranking in the UK',
-    author: 'sample_buyer',
+    author: 'sample_buyer', forum: 'Hire a Freelancer', forumNode: '76',   // 1.34.0: a card needs a known board
     url: 'https://www.blackhatworld.com/forums/hire-a-freelancer.76/',
     snippet: 'We have a clinic in Dubai and a second location in Manchester. Need consistent NAP '
            + 'across directories that actually get indexed locally, plus GMB cleanup. Budget $400.',

@@ -166,8 +166,8 @@ ok('spend recorded', st.spentToday > 0 && st.leadsToday === 3, JSON.stringify(st
 ok('a sound played for the check', globalThis.__sounds.length === 1, JSON.stringify(globalThis.__sounds));
 ok('one sound for three threads, not three', globalThis.__sounds.filter((s) => s.target === 'offscreen-audio').length === 1);
 tg = tg.filter((m) => m.text);   // 1.25+: the main-copy check's own Telegram calls are not messages
-ok('Telegram got two messages per new thread', tg.length === 6, String(tg.length));
-ok('the public reply went to Telegram', tg.some((m) => /We have built citations manually/.test(m.text) && /Public reply/.test(m.text)));
+ok('1.34.0: Telegram got ONE message per new thread (the PM)', tg.length === 3, String(tg.length));
+ok('1.34.0: no public reply went to Telegram', !tg.some((m) => /Public reply/.test(m.text)));
 ok('Telegram gets the words, not the bold markers', !tg.some((m) => m.text.includes('**')));
 ok('the PM went to Telegram as its own message', tg.some((m) => /PM to buyer0/.test(m.text)));
 ok('everything went to the configured chat', tg.every((m) => m.chat_id === '999'));
@@ -175,11 +175,11 @@ ok('everything went to the configured chat', tg.every((m) => m.chat_id === '999'
 // Every newly launched thread reaches the phone ready to approve, on the
 // ordinary 3-minute check - no button pressed, nothing else to do.
 ok('every new thread arrives with approval buttons',
-   tg.length === 6 && tg.every((m) => !!m.reply_markup), JSON.stringify(tg.map((m) => !!m.reply_markup)));
+   tg.length === 3 && tg.every((m) => !!m.reply_markup), JSON.stringify(tg.map((m) => !!m.reply_markup)));
 const btns = tg.flatMap((m) => m.reply_markup.inline_keyboard.flat().map((b) => b.text));
-ok('every message can post the public reply', btns.filter((t) => /Post Public Now/.test(t)).length === 6, btns.join(' | '));
-ok('and send the DM', btns.filter((t) => /Post DM Now/.test(t)).length === 6, btns.join(' | '));
-ok('and edit either of them first', btns.filter((t) => /Edit Post|Edit DM/.test(t)).length === 12,
+ok('1.34.0: no message can post a public reply', !btns.some((t) => /Post Public|Edit Post/.test(t)), btns.join(' | '));
+ok('every card can send the DM', btns.filter((t) => /Post DM Now/.test(t)).length === 3, btns.join(' | '));
+ok('and edit it first', btns.filter((t) => /Edit DM/.test(t)).length === 3,
    String(btns.filter((t) => /Edit/.test(t)).length));
 ok('nothing was posted by the check itself - a thread only goes out when you tap',
    (store.recentLeads || []).every((l) => l.status !== 'POSTED'),
@@ -366,29 +366,11 @@ ok('and the newcomer reached Claude', /manual audit side/.test(sentToClaude), se
   ok('and nothing was actually sent', tgCount === 0, String(tgCount));
 }
 
-// --- 1.26: the loud first-5 alert for a new HAF thread ------------------------------------------------
+// --- 1.26 first-5 alert: REMOVED in 1.34.0 (it carried a Post Public button) -------------------------------
 {
-  const cfg = { ...(await getConfig()), firstFiveAlert: true, maxPostsPerDay: 10 };
-  const now = Date.now();
-  const L = (id, o = {}) => ({ threadId: String(id), url: `https://www.blackhatworld.com/seo/x.${id}/`, title: `Need help ${id}`, author: 'buyer' + id,
-    budget: o.budget || '', categoryLabel: 'SEO', replyCount: o.rep ?? 0, postedAt: new Date(now - (o.min ?? 1) * 60000).toISOString(),
-    draft: o.draft ?? 'Citations only stick when the NAP matches the GBP exactly. Build the core ten first.\n\nPM sent with the detail.' });
   tg = [];
-  const leads = [L(701, { rep: 0, budget: '$200' }), L(702, { rep: 3 }), L(703, { rep: 9 }), L(704, { rep: 1, min: 45 }), L(705, { draft: '' })];
-  let r = await bg.__firstFiveForTest(leads, cfg);
-  const sent = tg.filter((m) => m.method === undefined || true).filter((m) => /NEW HAF/.test(m.text || ''));
-  ok('alert: only threads with 0-4 replies, under 30 min old, with a reply ready', r.sent === 2 && sent.length === 2 && sent.some((m) => /x\.701/.test(m.text)) && sent.some((m) => /x\.702/.test(m.text)), JSON.stringify(r));
-  const a = sent.find((m) => /x\.701/.test(m.text)) || {};
-  ok('alert: says nobody has replied, the age, the budget, and shows the public reply ready', /nobody has replied yet/.test(a.text) && /\$200/.test(a.text) && /Public reply, ready/.test(a.text) && /NAP matches the GBP/.test(a.text) && /Public replies today: <b>\d+ of 10<\/b>/.test(a.text), a.text);
-  const kb = JSON.stringify(a.reply_markup || {});
-  ok('alert: Open thread link, Post Public Now and Edit Post buttons (the tap is the post)', /x\.701/.test(kb) && /"p:701"/.test(kb) && /"e:701"/.test(kb), kb);
-  ok('alert: never says "we" or pitches', !/\bwe\b/i.test((a.text || '').split('Public reply, ready')[0]));
-  tg = [];
-  r = await bg.__firstFiveForTest(leads, cfg);
-  ok('alert: each thread is alerted once only', r.sent === 0 && !tg.some((m) => /NEW HAF/.test(m.text || '')), JSON.stringify(r));
-  tg = [];
-  r = await bg.__firstFiveForTest([L(706)], { ...cfg, firstFiveAlert: false });
-  ok('alert: switched off sends nothing', r.sent === 0 && tg.length === 0);
+  const r = await bg.__firstFiveForTest([{ threadId: '701', title: 'x', draft: 'a reply' }], await getConfig());
+  ok('the first-reply alert is gone: nothing sent', r.sent === 0 && r.removed === true && tg.length === 0, JSON.stringify(r));
 }
 
 // --- 1.26.2: one server IP read like a person -----------------------------------------------------------

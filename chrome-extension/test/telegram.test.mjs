@@ -1,5 +1,5 @@
-// Telegram, straight from the extension: two messages a lead, and a failure
-// that never costs a lead.
+// Telegram, straight from the extension: ONE message a lead (the PM - public replies are removed in 1.34.0),
+// and a failure that never costs a lead.
 const bags = { local: {}, sync: {} };
 const clone = (v) => (v === undefined ? undefined : structuredClone(v));
 const mk = (area) => ({
@@ -24,9 +24,9 @@ const C = await import('../src/claude.js');
 let fails = 0;
 const ok = (n, c, e='') => { if (c) console.log('  ok  ' + n); else { fails++; console.log('  FAIL ' + n + ' ' + e); } };
 
-const cfg = { telegramEnabled: true, telegramChatId: '8812664414', telegramSend: 'both', publicOff: false };
+const cfg = { telegramEnabled: true, telegramChatId: '8812664414', telegramSend: 'both', publicOff: false };   // an old publicOff:false changes nothing
 const lead = (id) => ({
-  threadId: id, title: 'Looking for Bulk GMB Listings', author: 'Yeon', url: 'https://bhw/threads/x.' + id + '/',
+  threadId: id, title: 'Looking for Bulk GMB Listings', author: 'Yeon', forum: 'Hire a Freelancer', forumNode: '76', url: 'https://bhw/threads/x.' + id + '/',
   card: '<b>6 pts</b> · SEO', dmUrl: 'https://bhw/direct-messages/add?to=Yeon', dmTitle: 'Re: Bulk GMB Listings',
   draft: 'Hey @Yeon,\n\nVerification handled per listing. Core work for us.\n\nPM sent.',
   dm: 'Hey Yeon,\n\nSaw your thread: https://bhw/threads/x.' + id + '/\n\ntip one. tip two. tip three.\n\nPortfolio and samples.'
@@ -51,11 +51,11 @@ ok('token stored in the vault', (await V.getSecret('telegram')) === '1234567890:
 
 sent = [];
 await T.sendLeads([lead('1')], cfg);
-ok('two messages per lead', sent.length === 2, String(sent.length));
+ok('one message per lead - the PM only', sent.length === 1, String(sent.length));
 ok('both go to the bot API', sent.every((m) => m.url.startsWith('https://api.telegram.org/bot1234567890:AAtesttoken/sendMessage')));
 ok('both go to the right chat', sent.every((m) => m.body.chat_id === '8812664414'));
 
-const [first, second] = sent;
+const [first] = sent;
 // The PM leads, because it is the one that gets sent.
 ok('the PM comes FIRST', first.body.text.includes('Portfolio and samples'), first.body.text.slice(0, 120));
 ok('the first message carries the card', first.body.text.includes('6 pts'));
@@ -64,15 +64,14 @@ ok('the PM message links the prefilled PM page', first.body.text.includes('direc
 ok('and links your inbox', first.body.text.includes('https://www.blackhatworld.com/direct-messages/"'));
 ok('the PM link carries no title parameter', !/[?&]title=/.test(first.body.text));
 ok('the subject is readable, since the URL no longer carries it', first.body.text.includes('Re: Bulk GMB Listings'));
-ok('the public reply comes second', second.body.text.includes('Verification handled per listing'));
-ok('public reply is tap-to-copy', /<pre>[\s\S]*Verification handled[\s\S]*<\/pre>/.test(second.body.text));
-ok('the two are not mixed up', !first.body.text.includes('Verification handled') && !second.body.text.includes('Portfolio and samples'));
+ok('no public reply text is sent at all', !sent.some((m) => m.body.text.includes('Verification handled')));
+ok('no Post Public button on the card', !JSON.stringify(first.body.reply_markup || {}).includes('"p:'));
 ok('both are HTML', sent.every((m) => m.body.parse_mode === 'HTML'));
 
 // A lead with no PM draft must say so, not silently send only the reply.
 sent = [];
 await T.sendLeads([{ ...lead('4'), dm: '' }], cfg);
-ok('a missing PM draft still sends a PM message', sent.length === 2, String(sent.length));
+ok('a missing PM draft still sends a PM message', sent.length === 1, String(sent.length));
 ok('and says what is wrong', /No PM draft on this lead/.test(sent[0].body.text), sent[0].body.text.slice(-120));
 
 // Either half can be switched off.
@@ -81,7 +80,13 @@ await T.sendLeads([lead('5')], { ...cfg, telegramSend: 'pm' });
 ok('"PM only" sends one message', sent.length === 1 && /Portfolio and samples/.test(sent[0].body.text));
 sent = [];
 await T.sendLeads([lead('6')], { ...cfg, telegramSend: 'reply' });
-ok('"reply only" sends one message', sent.length === 1 && /Verification handled/.test(sent[0].body.text));
+ok('"reply only" still sends only the PM (public replies are removed)', sent.length === 1 && !/Verification handled/.test(sent[0].body.text));
+
+// 1.34.0: a lead whose thread page was not read (board unknown) or that is on another board gets no card.
+sent = [];
+await T.sendLeads([{ ...lead('7'), forum: '', forumNode: '' }, { ...lead('8'), forum: 'SEO - Packages', forumNode: '43' }], cfg);
+ok('board unknown / another board: no card', !sent.some((m) => /Portfolio and samples/.test(m.body.text)), sent.map((m) => m.body.text.slice(0, 60)));
+ok('board unknown: you are warned on Telegram (stopped, no PM)', sent.some((m) => /could not open the thread page/.test(m.body.text) && /x\.7\//.test(m.body.text)) && !sent.some((m) => /could not open/.test(m.body.text) && /x\.8\//.test(m.body.text)), sent.map((m) => m.body.text.slice(0, 80)));
 
 // Telegram's 4096 limit must never reject a message.
 sent = [];
@@ -93,9 +98,7 @@ ok('and say so', sent.some((m) => /full text is on the dashboard/.test(m.body.te
 // HTML in a thread title cannot break the message.
 sent = [];
 await T.sendLeads([{ ...lead('3'), draft: 'Use <b>bold</b> & "quotes"' }], cfg);
-// The reply is the second message now, so escaping is checked where it lives.
-ok('draft html is escaped', sent.some((m) => m.body.text.includes('&lt;b&gt;bold&lt;/b&gt; &amp;')),
-   sent.map((m) => m.body.text.slice(0, 60)).join(' | '));
+ok('the public draft never reaches Telegram', !sent.some((m) => m.body.text.includes('bold')), sent.map((m) => m.body.text.slice(0, 60)).join(' | '));
 
 // A burst is capped rather than flooding the phone.
 sent = [];
@@ -170,9 +173,9 @@ sent = [];
 const r3 = await T.sendLeads([lead('21'), lead('22')], cfg);
 ok('a hard failure names which half went wrong', /PM:/.test(r3.error), r3.error);
 ok('and says what Telegram said', /bot blocked/.test(r3.error), r3.error);
-ok('the public reply still goes out', sent.some((m) => /Public reply/.test(m.body.text)));
-ok('and the next lead is still attempted', sent.filter((m) => /Public reply/.test(m.body.text)).length === 2,
-   String(sent.filter((m) => /Public reply/.test(m.body.text)).length));
+ok('no public reply goes out instead', !sent.some((m) => /Public reply/.test(m.body.text)));
+ok('and the next lead is still attempted', sent.filter((m) => /PM to/.test(m.body.text)).length >= 2,
+   String(sent.filter((m) => /PM to/.test(m.body.text)).length));
 
 // --- getUpdates never overlaps itself --------------------------------------
 {

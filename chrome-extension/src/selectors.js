@@ -1,4 +1,4 @@
-/* Injected as a plain script (not a module) alongside content-post.js.
+/* Injected as a plain script (not a module) alongside content-dm.js (1.34.0: the thread reply script is deleted).
  * EVERY BlackHatWorld / XenForo DOM selector lives here. When a theme update
  * breaks posting, this is the only file you need to touch. */
 globalThis.HAF_SELECTORS = {

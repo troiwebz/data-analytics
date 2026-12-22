@@ -73,6 +73,9 @@ const page = (wipeOn) => `<!doctype html><meta charset="utf-8">
 
 const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
 
+// 1.34.0 (owner 22 Dec): the public thread-reply script is deleted, so its half of this suite is off.
+// The PM half below still runs against content-dm.js.
+if (false) {
 // The service worker sets the globals, then injects the three files in order.
 async function fill(wipeOn) {
   const p = await browser.newPage();
@@ -201,6 +204,8 @@ for (const wipeOn of ['blur', 'init']) {
   ok('and our bold markers become BB code, not literal asterisks',
      v.includes('[B]peptide[/B]') && !v.includes('**'), JSON.stringify(v.slice(0, 60)));
   await p.close();
+}
+
 }
 
 // Every PM was going out under the same subject.

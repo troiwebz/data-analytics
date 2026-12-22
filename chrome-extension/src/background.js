@@ -35,7 +35,7 @@ import * as niche from './niche.js';
 import * as kws from './kwsearch.js';
 import * as kwl from './keywords.js';
 import * as ndb from './newdb.js';
-import { notAJob } from './intent.js';
+import { notAJob, pmGateVerdict, boardVerdict } from './intent.js';
 import { updateText, newer as versionNewer } from './changes.js';
 // The inbox is fetched; when Cloudflare answers the fetch with its check page, it is read in a real tab instead.
 setPageReader(async (url) => { try { const r = await readInTab(url, pageHtml, { lane: 'pm' }); return r && r.html; } catch { return ''; } });   // 1.32.6: your inbox (PM proof) never waits
@@ -76,7 +76,7 @@ import { askClaude, writeSpecifics, aiStatus, saveKey, clearKey, setBudget, setM
 import {
   getSeen, markSeen, clearSeen, isFirstRun, recordLeads, repairJumpLinks, getLeads, updateLead, mergeLeads, updateReplyCounts,
   checkRateLimit, recordPost, unrecordPost, checkDmLimit, recordDm, unrecordDm, getRateState, log, logOnce, clearLogOnce,
-  getStaged, setStaged, removeStagedByTab, dedupeLeads, getTrafficSamples, addTrafficSample, getLog
+  getStaged, setStaged, removeStagedByTab, dedupeLeads, getTrafficSamples, addTrafficSample, getLog, freshStartOnce
 } from './store.js';
 
 const FEED_ALARM = 'poll-feed';
@@ -273,6 +273,17 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   const filled = await fillEssentials().catch(() => []);
   if (filled.length) await log(`from your Google account: ${filled.join(', ')}`);
   await settleOldLeads();
+  // 1.34.0: start fresh - nothing from the old list is ever sent.
+  const fresh = await freshStartOnce().catch(() => ({ cleared: 0 }));
+  for (const t of fresh.stagedTabs || []) chrome.tabs.remove(t).catch(() => {});
+  if (!fresh.already) {
+    await log(`fresh start: ${fresh.cleared} old waiting lead(s) cleared - none of them will be sent`);
+    const c0 = await getConfig();
+    if (c0.telegramChatId) await telegram.say(c0.telegramChatId,
+      `🧹 Fresh start (v${chrome.runtime.getManifest().version}): ${fresh.cleared} old waiting lead(s) cleared.\n`
+      + `No PM will go to any of them, even if you tap an old card.\n`
+      + `Still on hold - nothing is read or sent until you send "auto on".`).catch(() => {});
+  }
   const links = await repairJumpLinks().catch(() => ({}));
   if (links.fixed) await log(`thread links: ${links.fixed} pointed at the first UNREAD post (a later page), now page 1; ${links.reread} unsent HAF thread(s) will be read again and re-screened - they may have been judged on a seller's reply`);
   // haf-secrets.json in the extension folder, if there is one: the keys travel
@@ -643,7 +654,9 @@ export async function withThreads(leads, cfg) {
     const rivals = Object.values(got).reduce((n, t) => n + (t.replies?.length || 0), 0);
     await log(`read ${read} thread(s) for the full post${rivals ? ` and ${rivals} reply/replies already on them` : ''}`);
   }
-  return leads.map((l) => (got[l.threadId] ? { ...l, ...got[l.threadId] } : l));
+  // 1.34.0: a page that showed no breadcrumb does not wipe the board the list page showed (the PM check re-reads anyway);
+  // a page that shows a DIFFERENT board always wins.
+  return leads.map((l) => { const g = got[l.threadId]; return g ? { ...l, ...g, forum: g.forum || l.forum || '', forumNode: g.forumNode || l.forumNode || '' } : l; });
 }
 
 /**
@@ -2694,15 +2707,15 @@ async function wtbHandOff(cfg, ids) {
   }
   if (Object.keys(skipped).length) await chrome.storage.local.set({ [HUNT_KEY]: { ...(await huntState()), wtbSkipped: { ...((await huntState()).wtbSkipped || {}), ...skipped } } });
   if (!pick.length) return { handed: 0, skipped: Object.keys(skipped).length };
-  const items = pick.map((i) => ({ threadId: i.id, url: i.url, title: i.title, author: i.author, snippet: '',
+  const items = pick.map((i) => ({ threadId: i.id, url: i.url, title: i.title, author: i.author, snippet: '', forum: i.forum || '', forumNode: i.forumNode || '',   // 1.34.0: the board the list page showed
     postedAt: i.startedAt || new Date().toISOString(), lastActivityAt: i.lastActivityAt, postedAtSource: i.startedAt ? 'listing' : 'feed', replyCount: i.replyCount }));
   const matched = items
     .filter((item) => !isExcludedThread(item, cfg))
     .map((item) => matchLead(item, cfg) || { ...item, score: 0, category: '', categoryLabel: '', matched: [], budget: '', budgetAmount: 0 });
   const read = (await withThreads(matched, cfg)).map((m) => rematch(m, cfg));
   // 1.33.1: the thread page says which board it is really on; anything that is not Want to Buy / HAF is dropped here
-  const full = read.filter((m) => !auto.notHaf({ forum: m.forum }, cfg));
-  if (full.length < read.length) await log(`Want to Buy: ${read.length - full.length} thread(s) were not on Want to Buy (${read.filter((m) => !full.includes(m)).map((m) => m.forum).join(', ')}) - no PM, no card`);
+  const full = read.filter((m) => !auto.notHaf(m, cfg));   // 1.34.0: board unknown (page not read) is dropped too
+  if (full.length < read.length) await log(`Want to Buy: ${read.length - full.length} thread(s) dropped - ${read.filter((m) => !full.includes(m)).map((m) => `"${m.title}": ${boardVerdict(m)}`).join('; ')} - no PM, no card`);
   const { specifics: ai, note: aiNote } = await specificsFor(full.map((m) => ({ ...m, board: 'WTB' })), cfg);
   const leads = full.map((m) => {
     const got = ai[m.threadId];
@@ -4979,58 +4992,9 @@ export async function topUpHaf(items, listing, cfg) {
   return { added: pick.length };
 }
 
-// ------------------------------------------------- 1.26: first to reply on HAF
-/** Still worth being first on: at most 4 replies and started inside the last 30 minutes. */
-function isFirstFive(l, cfg) {
-  const rep = l.replyCount == null ? 0 : Number(l.replyCount);
-  const started = new Date(l.postedAt || l.foundAt || 0).getTime();
-  return rep <= (Number(cfg.firstFiveMaxReplies) || 4) && (!started || Date.now() - started < 30 * 60000);
-}
-
-/**
- * The loud one: a new HAF thread in its first 5 replies gets its own short Telegram message at once, separate from
- * the full card: age, replies, budget, the technical public reply already written, and one tap to post it. The tap
- * is the post; nothing public ever goes out without it.
- */
-async function firstFiveAlert(leads, cfg) {
-  if (cfg.publicOff !== false || cfg.firstFiveAlert === false || !cfg.telegramChatId || !(await telegram.hasToken())) return { sent: 0 };
-  const rate = await getRateState();
-  const cap = Number(cfg.maxPostsPerDay) || 0;
-  let sent = 0;
-  for (const l of leads) {
-    if (l.firstAlertAt || !isFirstFive(l, cfg)) continue;
-    const draft = String(l.draftApproved || l.draft || '').trim();
-    if (!draft) continue;
-    const mins = Math.max(0, Math.round((Date.now() - new Date(l.postedAt || l.foundAt || Date.now()).getTime()) / 60000));
-    const rep = l.replyCount == null ? 0 : Number(l.replyCount);
-    const h = (x) => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const text = [
-      `🔥 <b>NEW HAF · ${rep === 0 ? 'nobody has replied yet' : `${rep} repl${rep === 1 ? 'y' : 'ies'}`} · ${mins < 1 ? 'just now' : `${mins} min ago`}</b>`,
-      `<a href="${h(l.url)}">${h(l.title)}</a>`,
-      [l.author, l.budget, l.categoryLabel].filter(Boolean).map(h).join(' · '),
-      '',
-      '<b>Public reply, ready:</b>',
-      h(draft),
-      '',
-      cap ? `Public replies today: <b>${rate.count || 0} of ${cap}</b>${(rate.count || 0) >= cap ? ' · cap reached, posting is held' : ''}` : ''
-    ].filter((x, i, a) => x !== '' || (a[i - 1] !== '' && i > 0)).join('\n');
-    const kb = { inline_keyboard: [
-      [{ text: '🔗 Open thread', url: l.url }],
-      [{ text: '🚀 Post Public Now', callback_data: `p:${l.threadId}` }, { text: '✏️ Edit Post', callback_data: `e:${l.threadId}` }]
-    ] };
-    const went = await telegram.sendCard(cfg.telegramChatId, text.slice(0, 3900), kb).then(() => true).catch(() => false);
-    if (went) { await updateLead(l.threadId, { firstAlertAt: new Date().toISOString() }); l.firstAlertAt = true; sent++; }
-  }
-  if (sent) await log(`first-reply alert: ${sent} new HAF thread(s) still in their first 5 replies`);
-  return { sent };
-}
-
-/**
- * The quick HAF read: page 1 of Hire a Freelancer about every minute (a random 0-15 s later than due), nothing else.
- * The full check (other boards, inbox) keeps its own slower timer. Waits while a PM is being sent, sleeps when you
- * sleep, and BHW's wall pauses it like every other read.
- */
-export const __firstFiveForTest = (leads, cfg) => firstFiveAlert(leads, cfg);   // tests only
+// 1.34.0 (owner 22 Dec): the 1.26 'first to reply' alert with its public-post button is removed.
+// Nothing public is ever written to a BHW thread any more.
+export const __firstFiveForTest = async () => ({ sent: 0, removed: true });   // tests only
 export async function hafQuickTick({ force = false, wait = true } = {}) {
   const cfg = await getConfig();
   if (!cfg.enabled || cfg.readMode === 'feeds' || (cfg.hafQuick === false && !force)) return { skipped: 'off' };
@@ -5070,7 +5034,7 @@ async function pollFeedOnce() {
   // the reply counts and start dates in one go. Feeds mode: RSS, then the
   // listing page, as before.
   let items, preListing = null;
-  if (cfg.readMode === 'feeds') items = await fetchFeed(cfg.feedUrl);
+  if (cfg.readMode === 'feeds') items = (await fetchFeed(cfg.feedUrl)).map((i) => ({ ...i, forumNode: i.forumNode || HAF_NODE, boardFrom: 'HAF list' }));   // 1.34.0: listed on HAF; the PM check re-reads the page
   else {
     const until = await walled();
     if (until) return { skipped: 'backoff', until };
@@ -5083,7 +5047,8 @@ async function pollFeedOnce() {
     items = page.rows.filter((r) => !r.sticky).map((r) => ({
       threadId: r.threadId, url: r.url, title: r.title, author: r.author, snippet: '',
       postedAt: r.startedAt || r.lastActivityAt || new Date().toISOString(), lastActivityAt: r.lastActivityAt,
-      postedAtSource: r.startedAt ? 'listing' : 'feed', replyCount: r.replyCount
+      postedAtSource: r.startedAt ? 'listing' : 'feed', replyCount: r.replyCount,
+      forumNode: HAF_NODE, boardFrom: 'HAF list'   // 1.34.0: listed on the HAF board page itself; the PM check still re-reads the thread page
     }));
     preListing = Object.fromEntries(page.rows.map((r) => [r.threadId, { replyCount: r.replyCount, startedAt: r.startedAt, lastActivityAt: r.lastActivityAt, sticky: r.sticky }]));
   }
@@ -5169,7 +5134,6 @@ async function pollFeedOnce() {
   if (!leads.length) return { new: fresh.length, matched: 0 };
 
   await recordLeads(leads);
-  await firstFiveAlert(leads, cfg).catch((e) => log(`first-reply alert: ${e.message}`, 'error'));
 
   // Night mode: arm the countdown BEFORE Telegram, so the card that reaches
   // your phone already says when it will post and carries the Hold button.
@@ -5223,8 +5187,6 @@ async function pollFeedOnce() {
   }
 
   const hot = leads.filter((l) => l.score >= cfg.stageScore).sort((a, b) => b.score - a.score);
-  // 1.26: a thread still in its first 5 replies is staged too (reply typed in, NOT sent), so a tap posts it at once.
-  if (cfg.publicOff === false && cfg.firstFiveStage !== false) for (const l of leads) if (isFirstFive(l, cfg) && String(l.draft || '').trim() && !hot.includes(l)) hot.push(l);
 
   // One banner and one sound per check, not one per thread: five at once is a
   // single alert. A hot lead gets the louder sound and says so, so it is
@@ -5236,7 +5198,6 @@ async function pollFeedOnce() {
   await notify(hot.length ? `🔥 ${what} · ${hot[0].score} pts` : what,
                best.title, { hot: hot.length > 0 });
 
-  if (hot.length && cfg.publicOff === false) await stageLeads(hot, cfg);   // 1.33.1: never type a reply into BHW by itself
   return { new: fresh.length, matched: leads.length, staged: hot.length };
 }
 
@@ -5324,22 +5285,7 @@ export async function deepBackfill({ pages = 5, sinceDays = 0, fromDate = '', to
 
 // ---------------------------------------------------------------- staging
 
-async function stageLeads(leads, cfg) {
-  const staged = await getStaged();
-  let room = cfg.maxStagedTabs - Object.keys(staged).length;
-  for (const lead of leads) {
-    if (room <= 0) break;
-    if (staged[lead.threadId]) continue;
-    const r = await runInThread(lead, 'stage', { keepTab: true });
-    if (r.ok) {
-      await setStaged(lead.threadId, { tabId: r.tabId, at: Date.now(), title: lead.title });
-      await updateLead(lead.threadId, { staged: true });
-      room--;
-    } else {
-      await log(`stage failed for "${lead.title}": ${r.error}`, 'error');
-    }
-  }
-}
+// 1.34.0: stageLeads (typing a reply into a thread tab in the background) is removed.
 
 export async function expireStaged() {
   const cfg = await getConfig();
@@ -5782,7 +5728,7 @@ export async function pollTaps() {
       await telegram.ackTap(ev.id, 'Got it.');
       await chrome.storage.local.set({ tgSelfTestAt: Date.now() });
       await telegram.settleTap(ev, '✅ Your taps reach Chrome. Everything is connected - '
-        + 'Post Public Now, Post DM Now and the Edit buttons will all work.');
+        + 'Post DM Now and Edit DM will both work.');
       await log('Telegram self-test passed: a tap reached Chrome');
       done++;
       continue;
@@ -6062,13 +6008,12 @@ async function runTap(tap, lead, cfg) {
       return keepCard(tap, r.lead, cfg, '');
     }
     if (lead.kind === 'thread' && ['d', 'f', 'm'].includes(tap.action)) {
-      return keepCard(tap, lead, cfg, '🚫 Public reply only on this thread - no PMs outside Hire a Freelancer.');
+      return keepCard(tap, lead, cfg, '🚫 Not a Hire a Freelancer / Want to Buy thread - no PM, and public replies are removed.');
     }
-    if (lead.kind === 'thread' && tap.action === 'p' && !String(lead.draftApproved || lead.draft || '').trim()) {
-      return keepCard(tap, lead, cfg, '✍️ No answer on this card yet. Tap 📋 Material, write it, then reply to the card with your answer.');
-    }
+    // 1.34.0: the public post/edit buttons are gone - an old card's button only gets this answer.
+    if (tap.action === 'p' || tap.action === 'e') return '🚫 Public replies are removed - only PMs to HAF and Want to Buy are sent.';
 
-    if (tap.action === 'e' || tap.action === 'm') {
+    if (tap.action === 'm') {
       const which = tap.action === 'm' ? 'DM' : 'post';
       const current = tap.action === 'm' ? lead.dm : lead.draft;
 
@@ -6126,6 +6071,7 @@ async function runTap(tap, lead, cfg) {
     // doing it again here would charge you twice for one PM.
     // 'f' is Send anyway: the same as 'd' but past the duplicate check, because
     // you have seen the conversation it found and decided.
+    if ((tap.action === 'd' || tap.action === 'f') && lead.clearedAt) return '🧹 This one was cleared in the fresh start - no PM.';
     if (tap.action === 'd' || tap.action === 'f') {
       const forced = tap.action === 'f';
       if (!forced) {
@@ -6137,15 +6083,6 @@ async function runTap(tap, lead, cfg) {
       if (!gate.ok) return `✋ Held: ${gate.reason}`;
       const r = await sendDm(lead, cfg, { mode: 'send' });
       return r?.ok && r?.sent ? '✉️ PM sent.' : `❌ Could not send it: ${r?.error || 'unknown'}`;
-    }
-
-    if (tap.action === 'p') {
-      if (lead.status === 'POSTED') return '🚀 Already posted - not posting it twice.';
-      const gate = await checkRateLimit(cfg);
-      if (!gate.ok) return `✋ Held: ${gate.reason}`;
-      const r = await postLead(lead, cfg, { edited: !!lead.draftEdited, by: 'tap' });
-      return r?.ok ? `🚀 Posted.${r.postUrl ? ` ${r.postUrl}` : ''}`
-                   : `❌ Could not post it: ${r?.error || 'unknown'}`;
     }
 
     return `Did not recognise that button (${tap.action}).`;
@@ -6540,7 +6477,7 @@ async function runAutoQueueOnce() {
   // Auto mode off still honours the ONE thread you armed with "auto test".
   // 1.33.1: a PM already counting down for a thread that is not Hire a Freelancer (Want to Buy...) is cancelled, never sent.
   for (const l of auto.dueNow(leads).concat(auto.pending(leads)).filter((x) => auto.notHaf(x, cfg) || (cfg.strictScreen !== false && notAJob(x)))) {
-    await updateLead(l.threadId, { autoSendAt: 0, autoSendBlocked: auto.notHaf(l, cfg) ? 'not a Hire a Freelancer thread - only HAF gets a PM' : `not a paid job: ${notAJob(l)}` });
+    await updateLead(l.threadId, { autoSendAt: 0, autoSendBlocked: auto.notHaf(l, cfg) ? boardVerdict(l) : `not a paid job: ${notAJob(l)}` });
     l.autoSendAt = 0;
   }
   const due = auto.dueNow(leads).filter((l) => cfg.autoMode || l.autoTest);
@@ -6632,6 +6569,9 @@ async function runAutoQueueOnce() {
     }
 
     const r = await sendDm(lead, cfg, { mode: 'send' });
+    // 1.34.0: the thread page could not be checked - stop the whole run here (you have been told on Telegram).
+    if (r?.held) { await log('auto mode: stopped - a thread page could not be checked before a PM'); break; }
+    if (r?.blocked && /^blocked:/.test(r?.error || '')) continue;   // wrong board / wrong person - already marked and reported
     // Another path (a tap on the card) is sending this very PM right now: not a failure - it settles itself.
     if (r?.blocked && /^already sending/.test(r?.error || '')) { await log(`auto mode: "${lead.title}" is being sent by another path - leaving it to finish`); continue; }
     if (r?.blocked && /^already sent/.test(r?.error || '')) { await updateLead(lead.threadId, { autoSendAt: 0, autoSendBlocked: '' }); continue; }
@@ -6688,17 +6628,6 @@ export async function pollApprovals() {
   // a public reply caused by something other than your tap on this copy. The
   // Telegram buttons replaced it; it no longer posts anything.
   return { skipped: 'retired' };
-  // eslint-disable-next-line no-unreachable
-  const cfg = await getConfig();
-  if (!cfg.enabled || !cfg.autoPost || !cfg.webhookUrl) return;
-
-  const approved = await fetchApproved(cfg);
-  if (!approved.length) return;
-
-  const lead = approved[0];                          // one per tick; spacing is enforced anyway
-  const gate = await checkRateLimit(cfg);
-  if (!gate.ok) { await log(`holding "${lead.title}" — ${gate.reason}`); return; }
-  await postLead(lead, cfg);
 }
 
 /**
@@ -6710,72 +6639,12 @@ export async function pollApprovals() {
 const HUMAN = ['tap', 'dashboard'];
 
 export async function postLead(lead, cfg, { edited = false, by = '' } = {}) {
-  // THE RULE: nothing public is posted without a person asking for it, now.
-  // Every caller says who asked. A caller that cannot - a timer, a queue, a
-  // score, a remote sheet - is refused here, whatever it was told elsewhere.
-  if (!HUMAN.includes(by)) {
-    const why = 'refused: a public reply is only ever posted by your tap';
-    await log(`public reply to "${lead.title}" ${why} (asked by: ${by || 'nothing'})`, 'error');
-    return { ok: false, blocked: true, error: why };
-  }
-  const own = await ownership({ fresh: true }).catch(() => ({ active: true, known: false }));
-  if (own.known && !own.active) {
-    const why = `refused: ${describeOwner(own)}`;
-    await log(`public reply to "${lead.title}" ${why}`, 'error');
-    return { ok: false, blocked: true, error: why };
-  }
-  const wrongPost = await loginMismatch(cfg);
-  if (wrongPost) {
-    await log(`public reply to "${lead.title}" refused: ${wrongPost}`, 'error');
-    return { ok: false, blocked: true, error: `refused: ${wrongPost}` };
-  }
-
-  // Same rule as the PM: what the card showed is what goes up.
-  if (lead.draftApproved && lead.draftApproved !== lead.draft) {
-    lead = { ...lead, draft: lead.draftApproved };
-  }
-
-  // The same hard stop as the PM. A public reply carrying the editor's own
-  // instructions would be worse, not better - it is on the thread for everyone
-  // to read, and cannot be quietly deleted.
-  const bot = botTextIn(lead.draft);
-  if (bot) {
-    const why = `refusing to post: the reply still contains my own text ("${bot}"). `
-      + 'Tap the grey block to copy just the draft, or press Rewrite drafts on the dashboard.';
-    await updateLead(lead.threadId, { error: why });
-    await log(`reply to "${lead.title}" BLOCKED - ${why}`, 'error');
-    return { ok: false, blocked: true, error: why };
-  }
-
-  const staged = (await getStaged())[lead.threadId];
-  let result;
-  if (staged && !edited) {
-    await log(`firing staged reply → "${lead.title}"`);
-    result = await runInThread(lead, 'submit', { tabId: staged.tabId });
-    await setStaged(lead.threadId, null);
-    if (!result.ok) {                                // tab died or editor emptied — fall back
-      await log(`staged submit failed (${result.error}); doing a full post`);
-      result = await runInThread(lead, 'full');
-    }
-  } else {
-    if (staged) { chrome.tabs.remove(staged.tabId).catch(() => {}); await setStaged(lead.threadId, null); }
-    await log(`posting → "${lead.title}"`);
-    result = await runInThread(lead, 'full');
-  }
-
-  if (result.ok) {
-    await recordPost();
-    const marked = await updateLead(lead.threadId, { status: 'POSTED', postUrl: result.postUrl, draft: lead.draft, staged: false, error: '' });
-    if (!marked) await log(`posted "${lead.title}" but could not find its row to mark (id ${lead.threadId})`, 'error');
-    await reportResult(cfg, lead.threadId, 'POSTED', result.postUrl || '').catch(() => {});
-  } else {
-    await updateLead(lead.threadId, { status: 'FAILED', error: result.error, staged: false });
-    await reportResult(cfg, lead.threadId, 'FAILED', result.error || 'unknown').catch(() => {});
-    await log(`post failed: ${result.error}`, 'error');
-    notify('HAF post FAILED', result.error || lead.title);
-  }
-  return result;
+  // 1.34.0 (owner 22 Dec): public replies are REMOVED, not switched off. There is no code left that types
+  // into a BHW thread's reply box, so nothing - a tap, the dashboard, a timer - can post or leave a draft.
+  await log(`public reply to "${lead && lead.title}" refused - public replies are removed (only PMs to HAF + Want to Buy)`);
+  return { ok: false, blocked: true, error: PUBLIC_GONE };
 }
+export const PUBLIC_GONE = 'public replies are removed - only PMs (HAF + Want to Buy) are sent';
 
 /**
  * Open the DM compose page and fill it in. mode 'send' also submits.
@@ -6791,8 +6660,50 @@ export async function postLead(lead, cfg, { edited = false, by = '' } = {}) {
  */
 const PM_LOCK_MS = 3 * 60000;
 
+/**
+ * 1.34.0 (owner 22 Dec): the check every PM passes, whoever asked for it (auto mode, a tap, the dashboard).
+ * The thread page is opened again, now, and must say:
+ *   - the board is Hire a Freelancer or Want to Buy (from the page, not the link - every link starts /seo/)
+ *   - the person who started the thread is the person the PM is addressed to
+ * Page not opened / not readable = HOLD: nothing is sent, you are told on Telegram, auto mode stops there.
+ * Wrong board / wrong person = BLOCK: never sent, you are told.
+ */
+let pmPageReader = null;                                   // tests only: a stand-in for the thread page
+export const __setPmPageReaderForTest = (fn) => { pmPageReader = fn; };
+export async function checkBeforePm(lead, cfg) {
+  let page;
+  try {
+    page = pmPageReader ? await pmPageReader(lead) : cfg.readMode === 'feeds' ? await fetchThread(lead.url) : await readThreadTab(lead.url);
+  } catch (e) { page = { error: e.message }; }
+  const v = pmGateVerdict(lead, page);
+  if (v.ok) { await log(`PM check passed for "${lead.title}": board ${v.board}, started by ${v.starter} = the PM recipient`); return { ok: true }; }
+  const what = v.hold ? 'HELD' : 'BLOCKED';
+  await updateLead(lead.threadId, { pmError: `${what}: ${v.why}`, autoSendAt: 0, autoSendBlocked: `${what.toLowerCase()}: ${v.why}`, pmHeld: !!v.hold }).catch(() => {});
+  await log(`PM to ${lead.author} ${what} before sending - ${v.why} ("${lead.title}")`, 'error');
+  if (v.hold && cfg.autoMode) { await setConfig({ autoMode: false }); await log('auto mode switched OFF - a PM could not be checked (send "auto on" to start again)'); }
+  if (cfg.telegramChatId) {
+    await telegram.say(cfg.telegramChatId, v.hold
+      ? `⚠️ PM NOT sent - stopped here.
+I could not check the thread page, so I cannot confirm it is Hire a Freelancer / Want to Buy and that ${lead.author} started it.
+Why: ${v.why}
+${lead.title}
+${lead.url}
+
+Auto mode has stopped for now. Open the link yourself, or send "auto on" later to try again.`
+      : `🛑 PM blocked - not sent.
+${v.why}
+${lead.title}
+${lead.url}`).catch(() => {});
+  }
+  return { ok: false, blocked: true, held: !!v.hold, error: `${what.toLowerCase()}: ${v.why}` };
+}
+
 export async function sendDm(lead, cfg, { mode = 'send' } = {}) {
   if (await cooling()) return { ok: false, error: 'cool-down: nothing is sent to BHW until it ends' };   // 1.33.2
+  const stored = (await getLeads()).find((l) => String(l.threadId) === String(lead?.threadId));
+  if (lead?.clearedAt || stored?.clearedAt) return { ok: false, blocked: true, error: 'blocked: cleared in the fresh start (old list) - not sent' };
+  const gate = await checkBeforePm(lead, cfg);          // 1.34.0: right board + right person, read fresh, or nothing
+  if (!gate.ok) return gate;
   await hafBusyOn();                                   // side readers wait while HAF sends (1.19)
   try { return await sendDmInner(lead, cfg, { mode }); } finally { await hafBusyOff(); }
 }
@@ -6951,65 +6862,10 @@ function waitForTabLoad(tabId, timeoutMs = 30000) {
   });
 }
 
-function waitForResult(threadId, timeoutMs = 45000) {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => { cleanup(); resolve({ ok: false, error: 'content script timed out' }); }, timeoutMs);
-    const onMsg = (msg) => {
-      if (msg?.type === 'haf-post-result' && String(msg.threadId) === String(threadId)) { cleanup(); resolve(msg.result); }
-    };
-    const cleanup = () => { clearTimeout(timer); chrome.runtime.onMessage.removeListener(onMsg); };
-    chrome.runtime.onMessage.addListener(onMsg);
-  });
-}
-
-/**
- * Run the content script in a thread page.
- *   mode 'full'   → new tab, insert, submit, close
- *   mode 'stage'  → new tab, insert, leave open (keepTab)
- *   mode 'submit' → existing tab (opts.tabId), submit, close
- */
-export async function runInThread(lead, mode, opts = {}) {
-  if (await cooling()) return { ok: false, error: 'cool-down: nothing touches BHW until it ends' };   // 1.33.2
-  // 1.33.1 (owner 22 Dec): no public reply is ever typed or posted on a BHW thread - not by itself, not from a tap,
-  // not from the dashboard. Typing alone is enough to leave a saved draft on the account. PMs go another way.
-  if ((await getConfig()).publicOff !== false) {
-    await log(`public reply blocked for "${lead && lead.title}" - public replies are off (only PMs)`);
-    return { ok: false, error: 'public replies are switched off - only PMs (HAF + Want to Buy) are sent' };
-  }
-  await hafBusyOn();                                   // side readers wait while HAF posts (1.19)
-  try { return await runInThreadInner(lead, mode, opts); } finally { await hafBusyOff(); }
-}
-async function runInThreadInner(lead, mode, opts = {}) {
-  let tabId = opts.tabId;
-  let opened = false;
-  try {
-    if (!tabId) {
-      // Staged means you asked for it and are about to read it, so the tab
-      // comes to the front: the insert runs through the browser's editing
-      // pipeline, which wants a focused document. An auto-post stays behind.
-      const tab = await chrome.tabs.create({ url: lead.url, active: mode === 'stage' && !!opts.keepTab });
-      tabId = tab.id; opened = true;
-      await waitForTabLoad(tabId);
-      await new Promise((r) => setTimeout(r, 1500 + Math.random() * 2500));   // human-ish pause
-    } else {
-      try { await chrome.tabs.get(tabId); } catch { return { ok: false, error: 'staged tab is gone' }; }
-    }
-
-    await chrome.scripting.executeScript({
-      target: { tabId },
-      func: (draft, m, id) => { globalThis.__HAF_DRAFT__ = draft; globalThis.__HAF_MODE__ = m; globalThis.__HAF_THREAD_ID__ = id; },
-      args: [lead.draft || '', mode, String(lead.threadId)]
-    });
-    const pending = waitForResult(lead.threadId);
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['src/selectors.js', 'src/content-lib.js', 'src/content-post.js'] });
-    const result = await pending;
-    return { ...result, tabId };
-  } catch (e) {
-    return { ok: false, error: e.message, tabId };
-  } finally {
-    const keep = opts.keepTab && mode === 'stage';
-    if (tabId && !keep) setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), opened ? 4000 : 2500);
-  }
+/** 1.34.0: the thread reply script is deleted. Kept only so old callers get a plain refusal. */
+export async function runInThread(lead) {
+  await log(`public reply blocked for "${lead && lead.title}" - public replies are removed`);
+  return { ok: false, error: PUBLIC_GONE };
 }
 
 // ---------------------------------------------------------------- helpers
@@ -7245,16 +7101,7 @@ const onExtMessage = (msg, _sender, sendResponse) => {
       // for the table, not for your phone. Anything genuinely new among them
       // still reaches Telegram on the next ordinary check.
       case 'backfill':      await clearSeen(); sendResponse(await pollFeed().catch((e) => ({ error: e.message }))); break;
-      case 'post-direct': {                          // 🚀 from the dashboard, no Telegram needed
-        const cfg = await getConfig();
-        const gate = await checkRateLimit(cfg);
-        if (!gate.ok) { sendResponse({ ok: false, error: gate.reason }); break; }
-        // An edit made in the dashboard is the approved text now - otherwise
-        // postLead would put the older Telegram-approved wording back.
-        const toPost = msg.edited ? { ...msg.lead, draftApproved: msg.lead.draft } : msg.lead;
-        sendResponse(await postLead(toPost, cfg, { edited: !!msg.edited, by: 'dashboard' }));
-        break;
-      }
+      case 'post-direct': sendResponse({ ok: false, blocked: true, error: PUBLIC_GONE }); break;   // 1.34.0
       case 'mark': {                                 // ✅ posted by hand / ⏭ skip, from the dashboard
         const cfg = await getConfig();
         const was = (await getLeads()).find((l) => String(l.threadId) === String(msg.threadId));
@@ -7303,24 +7150,7 @@ const onExtMessage = (msg, _sender, sendResponse) => {
         sendResponse(await untrackServiceThread(await getConfig(), msg.label));
         break;
       }
-      case 'fill-thread': {                          // 📝 open the thread with the reply typed in
-        const cfg = await getConfig();
-        const staged = (await getStaged())[msg.lead.threadId];
-        if (staged) { chrome.tabs.remove(staged.tabId).catch(() => {}); await setStaged(msg.lead.threadId, null); }
-        const r = await runInThread(msg.lead, 'stage', { keepTab: true });
-        if (r.ok && r.tabId) {
-          await setStaged(msg.lead.threadId, { tabId: r.tabId, at: Date.now(), title: msg.lead.title, by: 'you' });
-          // FILLED, not POSTED: the reply is typed in but you have not pressed
-          // Post reply yet, and the row should not claim you did. It turns
-          // POSTED by itself the moment the reply actually lands - see
-          // 'haf-reply-landed' below - and goes back to the to-do list if you
-          // close the tab without posting.
-          await updateLead(msg.lead.threadId, { staged: true, status: 'FILLED', filledAt: new Date().toISOString() });
-          chrome.tabs.update(r.tabId, { active: true }).catch(() => {});
-        }
-        sendResponse(r);
-        break;
-      }
+      case 'fill-thread': sendResponse({ ok: false, blocked: true, error: PUBLIC_GONE }); break;   // 1.34.0
       case 'send-dm': {                              // ✉️ Send PM now, or just fill the page
         const cfg = await getConfig();
         const mode = msg.mode || 'send';

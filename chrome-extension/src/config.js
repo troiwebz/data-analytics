@@ -92,8 +92,8 @@ export const DEFAULT_CONFIG = {
   // do not want (false = SEO / Ads / Reddit services only). 50 a day keeps Claude spend and thread reads bounded.
   // 1.33.1 (owner 22 Dec): no public replies anywhere - nothing typed into BHW threads (BHW keeps it as a saved
   // draft on the account), no public reply text or Post Public buttons on Telegram. Only the HAF PM (DM) goes out.
-  publicOff: true, strictScreen: true, hafOnly: true,   // strictScreen (1.33.2): PM + card only for a post asking for paid work
-    // hafOnly: PMs only for Hire a Freelancer + Want to Buy threads, never another board
+  strictScreen: true,   // 1.34.0: the public-reply switch and the board-check switch are removed - public replies are deleted from the code and the HAF/WTB board check is always on
+    // strictScreen (1.33.2): PM + card only for a post asking for paid work
   newDbOn: true, newDbEveryMin: 180, newDbAlerts: true, newDbWords: ['casino', 'peptide', 'gambling', 'igaming'],   // 1.33.0 new-threads database
   wtbOn: true, wtbAll: true, wtbPerDay: 50, wtbCats: ['seo', 'ads', 'social:reddit', 'content:articles'],
   feedUrl: FEED_URL,
@@ -137,7 +137,7 @@ export const DEFAULT_CONFIG = {
   indexDays: 7,                // how long the search index remembers a thread
   // 1.26: page 1 of Hire a Freelancer about every minute, on its own, so a new thread reaches you while it still has
   // 0-4 replies; a loud alert with the public reply ready, and the reply typed into a background tab (not sent).
-  hafQuick: true, hafQuickSeconds: 360, firstFiveAlert: true, firstFiveStage: true, firstFiveMaxReplies: 4,
+  hafQuick: true, hafQuickSeconds: 360,
   // 1.26.2: one server IP must read like a person. Slow pace (seconds) at night and for an hour after a BHW wall;
   // the watched "Other sources" boards are not read by the automatic check (the dashboard button still reads them).
   hafSlowSeconds: 600, quietStart: '01:00', quietEnd: '07:00', otherSourcesOn: false,
