@@ -104,8 +104,11 @@ export function dayStart(ymd, tz) {
 }
 
 /** The threads in a window (and topic / word), marked NEW or (n) shown before, newest first. */
+// 1.36.3: Hire a Freelancer and Want to Buy threads have their own cards - never in the new / topic lists (owner 24 Dec)
+export const OWN_FORUM = /^(hire a freelancer|want to buy)$/i;
 export function pick(db, { fromMs = 0, toMs = Infinity, topic = '', word = '', shown = {} } = {}) {
   const list = Object.values(db || {}).filter((v) => t0(v.at) >= fromMs && t0(v.at) <= toMs)
+    .filter((v) => !OWN_FORUM.test(String(v.forum || '').trim()) && !['76', '92'].includes(String(v.forumNode || '')))
     .filter((v) => !topic || v.topic === topic)
     .filter((v) => !word || wordHit(v.title, [word]));
   return order(markSeen(list, shown));

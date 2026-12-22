@@ -164,5 +164,16 @@ ok('nothing opened a PM or reply page', !opened.some((u) => /conversations|reply
 const { GUIDE } = bg;
 ok('pinned shortcuts list ping, ping casino, ping today', /<b>ping<\/b>/.test(GUIDE) && /ping casino/.test(GUIDE) && /ping today/.test(GUIDE));
 
+
+// ---- 1.36.3: HAF / Want to Buy never in the new / topic lists
+{
+  const T = new Date(now - H).toISOString();
+  const dbx = { a: { threadId: 'a', title: 'Seo for betting site', forum: 'Hire a Freelancer', at: T, topic: 'casino' },
+    b: { threadId: 'b', title: 'Need casino links', forum: 'Want to Buy', at: T, topic: 'casino' },
+    c: { threadId: 'c', title: 'What strategies does casino PBN use?', forum: 'Black Hat SEO', at: T, topic: 'casino' } };
+  const got = ndb.pick(dbx, { fromMs: now - 24 * H, topic: 'casino' }).map((v) => v.threadId);
+  ok('1.36.3: new casino list leaves out Hire a Freelancer and Want to Buy', got.length === 1 && got[0] === 'c', got);
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);
