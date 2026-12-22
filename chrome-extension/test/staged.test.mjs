@@ -8,7 +8,7 @@
 //
 // Now the row goes FILLED, not POSTED, and turns POSTED off the real event -
 // the reply appearing on the thread. Neither closer touches a tab you opened.
-const bags = { local: {} };
+const bags = { local: { config: { publicOff: false } } };   // 1.33.1: this tests the (now switched-off) public fill path
 const clone = (v) => (v === undefined ? undefined : structuredClone(v));
 
 let closed = [], created = [], nextTabId = 500;

@@ -1,0 +1,20 @@
+// 1.33.1 (owner 22 Dec): only PMs (Hire a Freelancer + Want to Buy) - no public reply typed, posted or shown.
+import * as auto from '../src/auto.js';
+import { keyboard } from '../src/telegram.js';
+import { DEFAULT_CONFIG } from '../src/config.js';
+let fails = 0;
+const ok = (name, cond, got) => { console.log(`${cond ? '  ok' : 'FAIL'}  ${name}${cond ? '' : '  -> ' + JSON.stringify(got)}`); if (!cond) fails++; };
+const cfg = { ...DEFAULT_CONFIG, telegramApprovals: true };
+ok('public replies are off by default', cfg.publicOff === true && cfg.hafOnly === true);
+ok('Hire a Freelancer thread: PM allowed', !auto.notHaf({ forum: 'Hire a Freelancer' }, cfg));
+ok('Want to Buy thread: PM allowed', !auto.notHaf({ forum: 'Want To Buy' }, cfg));
+ok('Black Hat SEO thread: no PM', auto.notHaf({ forum: 'Black Hat SEO' }, cfg));
+ok('Making Money thread: no PM', auto.notHaf({ forum: 'Making Money' }, cfg));
+ok('a watched-forum thread: no PM', auto.notHaf({ kind: 'thread' }, cfg));
+ok('auto mode refuses a non-HAF board', /only HAF/.test(auto.blockedReason({ forum: 'Black Hat SEO', author: 'x', dm: 'hi', body: 'b' }, cfg) || ''));
+const kb = keyboard({ threadId: '123', author: 'a' }, 'PM', cfg);
+const texts = kb.inline_keyboard.flat().map((b) => b.text);
+ok('the card has no Post Public / Edit Post buttons', !texts.some((t) => /Public|Edit Post/.test(t)), texts);
+ok('the card still has Post DM Now and Edit DM', texts.includes('✉️ Post DM Now') && texts.includes('✏️ Edit DM'), texts);
+console.log(fails ? `${fails} FAILED` : 'all passed');
+process.exit(0);

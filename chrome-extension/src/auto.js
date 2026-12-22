@@ -52,8 +52,12 @@ export function dealBreaker(lead, cfg) {
 const screened = (lead) => !!(lead?.aiSpecifics?.tips?.length);
 
 /** May this lead's PM send itself, ignoring timing? Null means yes. */
+/** 1.33.1 (owner 22 Dec): only Hire a Freelancer and Want to Buy threads get a PM - every other board never does (forum = the board read off the thread page's breadcrumb). */
+export const notHaf = (lead, cfg) => cfg?.hafOnly !== false && !!lead && (lead.kind === 'thread' || (!!lead.forum && !/hire a freelancer|want to buy/i.test(String(lead.forum))));
+
 export function blockedReason(lead, cfg) {
   if (!lead) return 'no lead';
+  if (notHaf(lead, cfg)) return 'not a Hire a Freelancer thread - only HAF gets a PM';
   if (lead.kind === 'thread') return 'not a Hire a Freelancer thread - those are public reply only';
   if (lead.pmSent) return 'the PM was already sent';
   // History (BACKFILL) is only "recorded without a Telegram card" - a fresh install tags

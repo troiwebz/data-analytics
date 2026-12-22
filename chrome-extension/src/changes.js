@@ -1,6 +1,7 @@
 // 1.31.3: one line per version - sent to Telegram after an update lands ("✅ updated 1.31.2 -> 1.31.3").
 // Add the new version's line here with every release.
 export const CHANGES = {
+  '1.33.1': 'Public replies are off: nothing is typed into BHW threads any more (BHW was keeping it as a saved draft on your account), and Telegram gets only the HAF DM - no public reply text, no Post Public buttons, no 🔥 public-reply alerts.',
   '1.33.0': 'New threads database: BHW\'s newest list is read every 3 hours (only what came in since the last read) and kept for 7 days. Send new, new 12 hours, new today, new yesterday or new casino today - a quick top-up, then Buyers / Generic / All and topic buttons (Casino, Peptides, PBN, SEO, Ads, Crypto). A ping comes at once for alert words (casino, peptide, gambling, igaming): new words, new add, new drop. If BHW\'s check stops a read, the next one continues from the page it stopped on. Pinned shortcuts: shorter, only what you use.',
   '1.32.10': 'Clearer buttons: 🆕 New (not shown to you before), 💼 HAF (Hire a Freelancer + Want to Buy), All - short enough to read in full. More pages: a search by day reads up to 10 pages (stops when those days run out), a plain word up to 5.',
   '1.32.9': 'Pinned code words updated: search by day (peptide today, yesterday, friday, 3d, 20 dec, 18-21 dec, since 19 dec) and the New / HAF / All buttons. The new list is sent and pinned once.',

@@ -2620,7 +2620,7 @@ async function huntHistoryStep(cfg) {
  * Nothing here posts anything; a PM goes only through auto mode's normal checks.
  */
 async function wtbHandOff(cfg, ids) {
-  if (cfg.wtbOn === false || !ids.length || !cfg.enabled) return { skipped: 'off' };
+  if (cfg.wtbOn === false || !ids.length || !cfg.enabled) return { skipped: 'off' };   // 1.33.1: only HAF
   const pool = await huntPool();
   const st = await huntState();
   const day = new Date().toLocaleDateString('en-CA');
@@ -2646,7 +2646,10 @@ async function wtbHandOff(cfg, ids) {
   const matched = items
     .filter((item) => !isExcludedThread(item, cfg))
     .map((item) => matchLead(item, cfg) || { ...item, score: 0, category: '', categoryLabel: '', matched: [], budget: '', budgetAmount: 0 });
-  const full = (await withThreads(matched, cfg)).map((m) => rematch(m, cfg));
+  const read = (await withThreads(matched, cfg)).map((m) => rematch(m, cfg));
+  // 1.33.1: the thread page says which board it is really on; anything that is not Want to Buy / HAF is dropped here
+  const full = read.filter((m) => !auto.notHaf({ forum: m.forum }, cfg));
+  if (full.length < read.length) await log(`Want to Buy: ${read.length - full.length} thread(s) were not on Want to Buy (${read.filter((m) => !full.includes(m)).map((m) => m.forum).join(', ')}) - no PM, no card`);
   const { specifics: ai, note: aiNote } = await specificsFor(full.map((m) => ({ ...m, board: 'WTB' })), cfg);
   const leads = full.map((m) => {
     const got = ai[m.threadId];
@@ -4936,7 +4939,7 @@ function isFirstFive(l, cfg) {
  * is the post; nothing public ever goes out without it.
  */
 async function firstFiveAlert(leads, cfg) {
-  if (cfg.firstFiveAlert === false || !cfg.telegramChatId || !(await telegram.hasToken())) return { sent: 0 };
+  if (cfg.publicOff !== false || cfg.firstFiveAlert === false || !cfg.telegramChatId || !(await telegram.hasToken())) return { sent: 0 };
   const rate = await getRateState();
   const cap = Number(cfg.maxPostsPerDay) || 0;
   let sent = 0;
@@ -5167,7 +5170,7 @@ async function pollFeedOnce() {
 
   const hot = leads.filter((l) => l.score >= cfg.stageScore).sort((a, b) => b.score - a.score);
   // 1.26: a thread still in its first 5 replies is staged too (reply typed in, NOT sent), so a tap posts it at once.
-  if (cfg.firstFiveStage !== false) for (const l of leads) if (isFirstFive(l, cfg) && String(l.draft || '').trim() && !hot.includes(l)) hot.push(l);
+  if (cfg.publicOff === false && cfg.firstFiveStage !== false) for (const l of leads) if (isFirstFive(l, cfg) && String(l.draft || '').trim() && !hot.includes(l)) hot.push(l);
 
   // One banner and one sound per check, not one per thread: five at once is a
   // single alert. A hot lead gets the louder sound and says so, so it is
@@ -5179,7 +5182,7 @@ async function pollFeedOnce() {
   await notify(hot.length ? `🔥 ${what} · ${hot[0].score} pts` : what,
                best.title, { hot: hot.length > 0 });
 
-  if (hot.length) await stageLeads(hot, cfg);
+  if (hot.length && cfg.publicOff === false) await stageLeads(hot, cfg);   // 1.33.1: never type a reply into BHW by itself
   return { new: fresh.length, matched: leads.length, staged: hot.length };
 }
 
@@ -6465,6 +6468,11 @@ async function runAutoQueueOnce() {
   if (cfg.autoMode) await armAutoBacklog(cfg, { rescreen: false, max: 4 }).catch((e) => log(`auto mode backlog: ${e.message}`, 'error'));
   const leads = await getLeads();
   // Auto mode off still honours the ONE thread you armed with "auto test".
+  // 1.33.1: a PM already counting down for a thread that is not Hire a Freelancer (Want to Buy...) is cancelled, never sent.
+  for (const l of auto.dueNow(leads).concat(auto.pending(leads)).filter((x) => auto.notHaf(x, cfg))) {
+    await updateLead(l.threadId, { autoSendAt: 0, autoSendBlocked: 'not a Hire a Freelancer thread - only HAF gets a PM' });
+    l.autoSendAt = 0;
+  }
   const due = auto.dueNow(leads).filter((l) => cfg.autoMode || l.autoTest);
   if (!cfg.autoMode && !due.length) return { skipped: 'off' };
   if (!due.length) return { due: 0 };
@@ -6890,6 +6898,12 @@ function waitForResult(threadId, timeoutMs = 45000) {
  *   mode 'submit' → existing tab (opts.tabId), submit, close
  */
 export async function runInThread(lead, mode, opts = {}) {
+  // 1.33.1 (owner 22 Dec): no public reply is ever typed or posted on a BHW thread - not by itself, not from a tap,
+  // not from the dashboard. Typing alone is enough to leave a saved draft on the account. PMs go another way.
+  if ((await getConfig()).publicOff !== false) {
+    await log(`public reply blocked for "${lead && lead.title}" - public replies are off (only PMs)`);
+    return { ok: false, error: 'public replies are switched off - only PMs (HAF + Want to Buy) are sent' };
+  }
   await hafBusyOn();                                   // side readers wait while HAF posts (1.19)
   try { return await runInThreadInner(lead, mode, opts); } finally { await hafBusyOff(); }
 }

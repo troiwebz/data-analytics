@@ -221,13 +221,14 @@ export function keyboard(lead, kind, cfg) {
   // at can do the whole job. There is no "I posted it" button: a reply is
   // marked posted when it actually lands on the thread, whether you tapped it
   // here or pressed Post reply in the browser yourself.
-  const top = [{ text: '🚀 Post Public Now', callback_data: `p:${id}` }];
+  const pub = cfg.publicOff === false;          // 1.33.1: no public buttons unless public replies are switched back on
+  const top = pub ? [{ text: '🚀 Post Public Now', callback_data: `p:${id}` }] : [];
   if (!pmGone) top.push({ text: '✉️ Post DM Now', callback_data: `d:${id}` });
 
-  const mid = [{ text: '✏️ Edit Post', callback_data: `e:${id}` }];
+  const mid = pub ? [{ text: '✏️ Edit Post', callback_data: `e:${id}` }] : [];
   if (!pmGone) mid.push({ text: '✏️ Edit DM', callback_data: `m:${id}` });
 
-  const rows = [top, mid];
+  const rows = [top, mid].filter((r) => r.length);
   if (pmGone && lead.pmUrl) rows.push([{ text: '✅ PM already sent — open it', url: lead.pmUrl }]);
   rows.push([{ text: '⏭ Skip', callback_data: `s:${id}` }]);
   return { inline_keyboard: rows };
@@ -359,10 +360,13 @@ export async function sendLead(lead, cfg, { onPart } = {}) {
   const what = cfg.telegramSend || 'both';
 
   const parts = [];
-  if (lead.kind === 'thread') parts.push(['public reply', replyMessage(lead)]);   // one card, no PM
+  const noPublic = cfg.publicOff !== false;   // 1.33.1: only the HAF PM goes to Telegram
+  // 1.33.1: a card only for a thread whose page says Hire a Freelancer or Want to Buy (every BHW link starts /seo/, so the board comes from the breadcrumb)
+  if (cfg.hafOnly !== false && (lead.kind === 'thread' || (lead.forum && !/hire a freelancer|want to buy/i.test(String(lead.forum))))) return { ids: {}, shown: {}, skipped: 'not Hire a Freelancer' };
+  if (lead.kind === 'thread') { if (!noPublic) parts.push(['public reply', replyMessage(lead)]); }   // one card, no PM
   else {
-    if (what !== 'reply') parts.push(['PM', pmMessage(lead)]);
-    if (what !== 'pm') parts.push(['public reply', replyMessage(lead)]);
+    if (what !== 'reply' || noPublic) parts.push(['PM', pmMessage(lead)]);
+    if (what !== 'pm' && !noPublic) parts.push(['public reply', replyMessage(lead)]);
   }
 
   const failed = [];

@@ -50,7 +50,7 @@ const { DEFAULT_CONFIG } = await import('../src/config.js');
 let fails = 0;
 const ok = (n, c, e = '') => { if (c) console.log('  ok  ' + n); else { fails++; console.log('  FAIL ' + n + ' ' + e); } };
 
-const cfg = { ...DEFAULT_CONFIG, telegramEnabled: true, telegramChatId: '881266', telegramSend: 'both' };
+const cfg = { ...DEFAULT_CONFIG, telegramEnabled: true, telegramChatId: '881266', telegramSend: 'both', publicOff: false };
 
 // Exactly what the button builds, minus Claude (which needs a key).
 const s = sampleThread();

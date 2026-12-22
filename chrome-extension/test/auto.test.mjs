@@ -22,7 +22,7 @@ ok('a screened, fresh HAF lead may send its PM', why({}) === null, why({}));
 ok('a public reply already posted by hand does not stop the PM', why({ status: 'POSTED' }) === null, why({ status: 'POSTED' }));
 
 // --- private message only, HAF only -------------------------------------
-ok('a thread from the other sources is never auto-messaged', /public reply only/.test(why({ kind: 'thread' }) || ''), why({ kind: 'thread' }));
+ok('a thread from the other sources is never auto-messaged', /public reply only|only HAF gets a PM/.test(why({ kind: 'thread' }) || ''), why({ kind: 'thread' }));
 ok('a PM already sent is not sent again', /already sent/.test(why({ pmSent: true }) || ''));
 ok('no PM text, nothing to send', /no PM drafted/.test(why({ dm: '', dmApproved: '' }) || ''));
 ok('the text you approved counts as the PM', why({ dm: '', dmApproved: 'Approved text' }) === null);

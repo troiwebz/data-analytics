@@ -24,7 +24,7 @@ const C = await import('../src/claude.js');
 let fails = 0;
 const ok = (n, c, e='') => { if (c) console.log('  ok  ' + n); else { fails++; console.log('  FAIL ' + n + ' ' + e); } };
 
-const cfg = { telegramEnabled: true, telegramChatId: '8812664414', telegramSend: 'both' };
+const cfg = { telegramEnabled: true, telegramChatId: '8812664414', telegramSend: 'both', publicOff: false };
 const lead = (id) => ({
   threadId: id, title: 'Looking for Bulk GMB Listings', author: 'Yeon', url: 'https://bhw/threads/x.' + id + '/',
   card: '<b>6 pts</b> · SEO', dmUrl: 'https://bhw/direct-messages/add?to=Yeon', dmTitle: 'Re: Bulk GMB Listings',

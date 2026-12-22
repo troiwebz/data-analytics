@@ -311,8 +311,8 @@ dmResult = { ok: true, sent: true };
   ok('one already in the list does not', !/Post DM Now/.test(buttons(gone)), buttons(gone));
   ok('nor offers to edit a PM that has gone', !/Edit DM/.test(buttons(gone)), buttons(gone));
   ok('it links the conversation instead', /already sent/i.test(buttons(gone)), buttons(gone));
-  ok('and the public reply is still fully actionable',
-     /Post Public Now/.test(buttons(gone)) && /Edit Post/.test(buttons(gone)), buttons(gone));
+  ok('1.33.1: and no public reply buttons at all (public replies are off)',
+     !/Post Public Now/.test(buttons(gone)) && !/Edit Post/.test(buttons(gone)), buttons(gone));
 }
 
 // --- failing closed must never be quiet -------------------------------------
