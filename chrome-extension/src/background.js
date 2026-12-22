@@ -35,6 +35,7 @@ import * as niche from './niche.js';
 import * as kws from './kwsearch.js';
 import * as kwl from './keywords.js';
 import * as ndb from './newdb.js';
+import * as hb from './buyers.js';
 import { notAJob, pmGateVerdict, boardVerdict } from './intent.js';
 import { updateText, newer as versionNewer } from './changes.js';
 // The inbox is fetched; when Cloudflare answers the fetch with its check page, it is read in a real tab instead.
@@ -567,7 +568,8 @@ chrome.alarms.onAlarm.addListener(async (alarm) => alive(async () => {
       if (await walled()) await wallTabTick().catch((e) => log(`check tab: ${e.message}`, 'error'));
       await hafQuickTick().catch((e) => log(`quick HAF check: ${e.message}`, 'error'));
       await wtbTick().catch((e) => log(`Want to Buy check: ${e.message}`, 'error'));
-      await newDbTick().catch((e) => log(`new-threads database: ${e.message}`, 'error'));   // 1.33.0: every 3 h
+      await newDbTick().catch((e) => log(`new-threads database: ${e.message}`, 'error'));   // 1.33.0: every 3 h (1.35.0: every hour)
+      await buyersTick().catch((e) => log(`hidden buyers: ${e.message}`, 'error'));       // 1.35.0
       await runNightQueue().catch((e) => log(`night mode: ${e.message}`, 'error'));
       await runAutoQueue().catch((e) => log(`auto mode: ${e.message}`, 'error'));
       await nightSummary().catch(() => {});
@@ -2381,7 +2383,8 @@ async function dbSave(rows, cfg, { alerts = true } = {}) {
     if (hits.length > ndb.DB_ALERTS_PER_RUN) await telegram.say(cfg.telegramChatId, `🔔 …and ${hits.length - ndb.DB_ALERTS_PER_RUN} more with your alert words. Send "new ${h(hits[0].w)}" for the list.`, { html: true }).catch(() => {});
   }
   await chrome.storage.local.set({ [NEWDB]: r.db });
-  return { fresh: r.fresh.length, pinged };
+  const hidden = await hbAdd(r.fresh.map((id) => r.db[id]), 'new').catch(() => 0);   // 1.35.0
+  return { fresh: r.fresh.length, pinged, hidden };
 }
 
 /**
@@ -2420,7 +2423,7 @@ export async function newDbTick({ force = false } = {}) {
   if (await hafBusy()) return { skipped: 'haf' };
   if (await walled() || await radarPaused()) return { skipped: 'wall' };
   const meta = await dbMeta();
-  const every = Math.max(60, Number(cfg.newDbEveryMin) || ndb.DB_EVERY_MIN) * 60000;
+  const every = (cfg.hiddenBuyers !== false ? 60 : Math.max(60, Number(cfg.newDbEveryMin) || ndb.DB_EVERY_MIN)) * 60000;   // 1.35.0: hourly for hidden buyers
   if (!force && Date.now() < (meta.nextAt || 0)) return { skipped: 'not due' };
   const { lastPollAt = 0 } = await chrome.storage.local.get('lastPollAt');
   if (!force && Date.now() - lastPollAt < 45000) return { skipped: 'HAF just read' };
@@ -2431,6 +2434,104 @@ export async function newDbTick({ force = false } = {}) {
   return r;
 }
 export const __newDbTickForTest = (o) => { fastRuns = true; return newDbTick(o); };
+
+// ---- 1.35.0 hidden buyers: people asking for a service / price / recommendation outside HAF and Want to Buy -------
+// A list for the owner. Nothing here sends a PM, a reply or a post. Sources: every new thread the hourly database
+// read saves, plus a small BHW search three times a day (4 result pages each). Hourly Telegram message when something
+// new was found, and the day's top 10 at 9 PM.
+const HB = 'hiddenBuyers', HB_META = 'hiddenBuyersMeta';
+async function hbAdd(rows, via) {
+  if (!rows || !rows.length) return 0;
+  const { [HB]: st = {} } = await chrome.storage.local.get(HB);
+  const r = hb.addFound(st, rows, { via });
+  await chrome.storage.local.set({ [HB]: r.store });
+  return r.added.length;
+}
+async function hbMeta(patch) {
+  const { [HB_META]: m = {} } = await chrome.storage.local.get(HB_META);
+  if (patch) { const n = { ...m, ...patch }; await chrome.storage.local.set({ [HB_META]: n }); return n; }
+  return m;
+}
+
+/** Three small searches a day ("who can", "recommend", "looking for", ...), titles only, last day, one page each. */
+async function buyersSearch(cfg, run) {
+  const qs = hb.queriesFor(run);
+  let pages = 0, found = 0, stopped = '';
+  await jobStart('Hidden buyers search');
+  try {
+    for (const q of qs) {
+      if (pages) await new Promise((r) => setTimeout(r, gapMs()));
+      pages++;
+      const page = await readInTab(`${searchUrl(q, { days: 1, titleOnly: true })}&grouped=1`, extractRadarSearch, {});
+      if (page && page.blocked) throw new Error(page.blocked);
+      if (page && page.loggedIn === false) throw new Error('signed out of BHW');
+      found += await hbAdd(page.rows || [], 'search');
+    }
+  } catch (e) {
+    stopped = e.message;
+    if (/blocked/i.test(e.message)) await wall(e.message);
+  } finally { await jobEnd(); }
+  await log(`Hidden buyers search (${qs.join(', ')}): ${pages} page(s), ${found} new${stopped ? ` - stopped: ${stopped}` : ''}`);
+  return { pages, found, stopped };
+}
+
+/** The minute tick: search at 9 AM / 2 PM / 8 PM, the hourly message, the 9 PM top 10. */
+export async function buyersTick({ now = Date.now() } = {}) {
+  const cfg = await getConfig();
+  if (!cfg.enabled || cfg.hiddenBuyers === false || !cfg.telegramChatId) return { skipped: 'off' };
+  let meta = await hbMeta();
+  const tz = zoneOf(cfg);
+  const p = partsIn(new Date(now), cfg);
+  const out = {};
+  const slot = hb.SEARCH_HOURS.filter((x) => p.hour >= x).pop();
+  const slotKey = slot != null ? `${p.key} ${slot}` : '';
+  if (slotKey && meta.searchSlot !== slotKey && p.hour - slot < 2
+      && !(await hafBusy()) && !(await walled()) && !(await radarPaused()) && (await pagesLeftThisHour()) >= hb.QUERIES_PER_RUN + 2) {
+    meta = await hbMeta({ searchSlot: slotKey, runs: (meta.runs || 0) + 1 });
+    out.search = await buyersSearch(cfg, meta.runs - 1);
+  }
+  const hasToken = await telegram.hasToken().catch(() => false);
+  if (!hasToken) return out;
+  const { [HB]: st = {} } = await chrome.storage.local.get(HB);
+  if (now - (meta.sentAt || 0) >= 55 * 60000) {
+    const list = hb.unsent(st);
+    if (list.length) {
+      await telegram.say(cfg.telegramChatId, hb.formatHourly(list, { now }), { html: true });
+      for (const i of list) st[i.threadId] = { ...st[i.threadId], sentAt: now };
+      await chrome.storage.local.set({ [HB]: st });
+      meta = await hbMeta({ sentAt: now });
+      out.hourly = list.length;
+    }
+  }
+  if (p.hour >= hb.DAILY_HOUR && meta.dailyKey !== p.key) {
+    await hbMeta({ dailyKey: p.key });
+    const day = hb.between(st, ndb.dayStart(p.key, tz), now);
+    await telegram.say(cfg.telegramChatId, hb.formatDaily(day, { label: 'today', now }), { html: true });
+    out.daily = day.length;
+  }
+  return out;
+}
+export const __buyersTickForTest = (o) => { fastRuns = true; return buyersTick(o); };
+
+/** "buyers" / "buyers today" / "buyers yesterday" / "buyers on" / "buyers off". */
+async function buyersAsk(q, cfg) {
+  const chat = cfg.telegramChatId;
+  if (q.cmd) {
+    await setConfig({ hiddenBuyers: q.cmd === 'on' });
+    await telegram.say(chat, q.cmd === 'on'
+      ? '🎯 Hidden buyers ON: new threads checked every hour, BHW searched at 9 AM, 2 PM and 8 PM, top 10 at 9 PM. List only - nothing is sent to anyone.'
+      : '🎯 Hidden buyers OFF. The new-threads database goes back to every 3 hours.');
+    return;
+  }
+  const now = Date.now();
+  const tz = zoneOf(cfg);
+  const today = partsIn(new Date(now), cfg).key;
+  const start = ndb.dayStart(today, tz);
+  const { [HB]: st = {} } = await chrome.storage.local.get(HB);
+  const list = q.day === 'yesterday' ? hb.between(st, start - 86400000, start - 1) : hb.between(st, start, now);
+  await telegram.say(chat, hb.formatDaily(list, { label: q.day, now }), { html: true });
+}
+export const __buyersAskForTest = (body, cfg) => buyersAsk(hb.parseAsk(body), cfg);
 
 /** "new ..." / "db ...": top up (only what came in since the last read), then the counts and buttons. */
 async function newAsk(q, cfg) {
@@ -4397,6 +4498,7 @@ export const GUIDE = [
   '<b>new casino</b> · <b>new peptide today</b> - one topic',
   'Buttons: 🛒 Buyers · 💬 Generic · All · topics',
   '🔔 <b>new words</b> · <b>new add &lt;word&gt;</b> · <b>new drop &lt;word&gt;</b> - instant alert words',
+  '🎯 <b>buyers today</b> · <b>buyers yesterday</b> - hidden buyers outside HAF (list only) · <b>buyers off</b> / <b>buyers on</b>',
   '',
   '🔎 <b>Search a word</b>',
   '<b>peptide</b> - last 30 days',
@@ -4483,6 +4585,7 @@ const HELP = [
 async function takeHuntCommand(ev, cfg) {
   const body = String(ev.body || '').trim();
   let m;
+  { const q = hb.parseAsk(body); if (q) { await buyersAsk(q, cfg); return true; } }   // 1.35.0: "buyers today"
   { const q = ndb.parseNew(body, { tz: zoneOf(cfg), parseWhen: kws.parseWhen }); if (q) { await newAsk(q, cfg); return true; } }   // 1.33.0
   // 1.29.1: "limit 2" - Claude's daily spend limit in dollars, from the phone.
   { const lm = body.match(/^\/?(?:claude\s+)?(?:limit|budget)\s+\$?(\d{1,3}(?:\.\d{1,2})?)\s*[.!]?$/i);

@@ -94,6 +94,7 @@ export const DEFAULT_CONFIG = {
   // draft on the account), no public reply text or Post Public buttons on Telegram. Only the HAF PM (DM) goes out.
   strictScreen: true,   // 1.34.0: the public-reply switch and the board-check switch are removed - public replies are deleted from the code and the HAF/WTB board check is always on
     // strictScreen (1.33.2): PM + card only for a post asking for paid work
+  hiddenBuyers: true,          // 1.35.0: hidden buyers - hourly new-threads read + 3 small searches a day, list only, never contacted
   newDbOn: true, newDbEveryMin: 180, newDbAlerts: true, newDbWords: ['casino', 'peptide', 'gambling', 'igaming'],   // 1.33.0 new-threads database
   wtbOn: true, wtbAll: true, wtbPerDay: 50, wtbCats: ['seo', 'ads', 'social:reddit', 'content:articles'],
   feedUrl: FEED_URL,
