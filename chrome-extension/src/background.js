@@ -36,6 +36,7 @@ import * as kws from './kwsearch.js';
 import * as kwl from './keywords.js';
 import * as ndb from './newdb.js';
 import * as hb from './buyers.js';
+import * as ping from './ping.js';
 import { notAJob, pmGateVerdict, boardVerdict } from './intent.js';
 import { updateText, newer as versionNewer } from './changes.js';
 // The inbox is fetched; when Cloudflare answers the fetch with its check page, it is read in a real tab instead.
@@ -2319,7 +2320,7 @@ export const __newRunForTest = (cfg) => { fastRuns = true; return sendNewToday(c
 // Watch words ping as soon as a read finds them. A BHW check stops the read; the next one catches up from where it was.
 const NEWDB = 'newDb', NEWDB_META = 'newDbMeta', DB_LAST = 'dbLast';
 const DB_SKIP_FORUM = /introduc|marketplace|for sale|selling|renting|seo - |packages|hosting|proxies|panels|freebies|giveaways/i;
-const dbWords = (cfg) => (Array.isArray(cfg.newDbWords) ? cfg.newDbWords : ndb.DEFAULT_WORDS).map((w) => String(w).toLowerCase().trim()).filter(Boolean);
+const dbWords = (cfg) => (Array.isArray(cfg.newDbWords) ? cfg.newDbWords : ping.DEFAULT_WORDS).map((w) => String(w).toLowerCase().trim()).filter(Boolean);
 async function dbMeta() { const { [NEWDB_META]: m = {} } = await chrome.storage.local.get(NEWDB_META); return m; }
 
 /**
@@ -2364,6 +2365,33 @@ async function readNewest({ stopAt, maxPages = ndb.DB_MAX_PAGES, lane = '', jump
   return { rows, pages, stopped, reached, lastPage, jumped: !!jump && phase === 'main' };
 }
 
+// ---- 1.36.0 niche pings: new AND bumped threads with a watch word, once each, grouped by category ------------------
+// Rows come from the same What's new read the database makes (every 15 min) - no extra BHW page. List only.
+const PING_KEY = 'nichePings';
+async function nichePing(rows, db, words, cfg, { skipTitle = [SELLER_TITLE, WELCOME_TITLE] } = {}) {
+  const { [PING_KEY]: st0 } = await chrome.storage.local.get(PING_KEY);
+  let st = st0 || { pinged: {}, muted: {} };
+  // threads the old single-thread ping already sent count as pinged
+  for (const [id, v] of Object.entries(db || {})) if (v && v.alerted && !st.pinged[id]) st.pinged[id] = v.alerted;
+  const leadIds = new Set((await getLeads().catch(() => [])).map((l) => String(l.threadId)));
+  const all = ping.pickPings(rows, { words, store: st, leadIds, skipForum: DB_SKIP_FORUM, skipTitle });
+  if (!all.length) { await chrome.storage.local.set({ [PING_KEY]: st }); return 0; }
+  const items = all.slice(0, ping.PING_MAX);
+  await telegram.sendCard(cfg.telegramChatId, ping.formatPings(items, { tz: zoneOf(cfg), more: all.length - items.length }), ping.pingKeyboard(items));
+  st = ping.remember(st, ping.idsOf(all));
+  for (const id of ping.idsOf(all)) if (db[id]) db[id] = { ...db[id], alerted: Date.now() };
+  await chrome.storage.local.set({ [PING_KEY]: st });
+  await log(`Niche ping: ${all.length} thread(s) (${all.filter((x) => x.bump).length} bumped)`);
+  return all.length;
+}
+async function pingTap(ev) {
+  const { [PING_KEY]: st = { pinged: {}, muted: {} } } = await chrome.storage.local.get(PING_KEY);
+  await chrome.storage.local.set({ [PING_KEY]: ping.mute(st, ev.threadId) });
+  return '✗ Hidden - this thread will not be pinged again.';
+}
+export const __nichePingForTest = (rows, db, words, cfg) => nichePing(rows, db, words, cfg);
+export const __pingTapForTest = (ev) => pingTap(ev);
+
 /** Save rows into the database; watch words ping for threads saved for the first time (never on the very first fill). */
 async function dbSave(rows, cfg, { alerts = true } = {}) {
   if (!rows || !rows.length) return { fresh: 0 };
@@ -2375,12 +2403,7 @@ async function dbSave(rows, cfg, { alerts = true } = {}) {
   let pinged = 0;
   const words = dbWords(cfg);
   if (alerts && !first && words.length && cfg.newDbAlerts !== false && cfg.telegramChatId && await telegram.hasToken().catch(() => false)) {
-    const hits = r.fresh.map((id) => r.db[id]).map((it) => ({ it, w: ndb.wordHit(it.title, words) })).filter((x) => x.w && !x.it.alerted);
-    for (const { it, w } of hits.slice(0, ndb.DB_ALERTS_PER_RUN)) {
-      await telegram.say(cfg.telegramChatId, ndb.formatAlert(it, w, { tz: zoneOf(cfg) }), { html: true }).catch(() => {});
-      r.db[it.threadId] = { ...r.db[it.threadId], alerted: Date.now() }; pinged++;
-    }
-    if (hits.length > ndb.DB_ALERTS_PER_RUN) await telegram.say(cfg.telegramChatId, `🔔 …and ${hits.length - ndb.DB_ALERTS_PER_RUN} more with your alert words. Send "new ${h(hits[0].w)}" for the list.`, { html: true }).catch(() => {});
+    pinged = await nichePing(rows, r.db, words, cfg, { skipTitle: [SELLER_TITLE, WELCOME_TITLE, ...(muted ? [muted] : [])] }).catch((e) => { log(`niche ping: ${e.message}`, 'error'); return 0; });
   }
   await chrome.storage.local.set({ [NEWDB]: r.db });
   const hidden = await hbAdd(r.fresh.map((id) => r.db[id]), 'new').catch(() => 0);   // 1.35.0
@@ -2423,7 +2446,7 @@ export async function newDbTick({ force = false } = {}) {
   if (await hafBusy()) return { skipped: 'haf' };
   if (await walled() || await radarPaused()) return { skipped: 'wall' };
   const meta = await dbMeta();
-  const every = (cfg.hiddenBuyers !== false ? 60 : Math.max(60, Number(cfg.newDbEveryMin) || ndb.DB_EVERY_MIN)) * 60000;   // 1.35.0: hourly for hidden buyers
+  const every = Math.max(15, Number(cfg.newDbEveryMin) || 15) * 60000;   // 1.36.0: every 15 min (new + bumped niche pings); never under 15
   if (!force && Date.now() < (meta.nextAt || 0)) return { skipped: 'not due' };
   const { lastPollAt = 0 } = await chrome.storage.local.get('lastPollAt');
   if (!force && Date.now() - lastPollAt < 45000) return { skipped: 'HAF just read' };
@@ -2486,6 +2509,7 @@ export async function buyersTick({ now = Date.now() } = {}) {
   const slot = hb.SEARCH_HOURS.filter((x) => p.hour >= x).pop();
   const slotKey = slot != null ? `${p.key} ${slot}` : '';
   if (slotKey && meta.searchSlot !== slotKey && p.hour - slot < 2
+      && cfg.hiddenBuyersSearch === true   // 1.36.0: off by default
       && !(await hafBusy()) && !(await walled()) && !(await radarPaused()) && (await pagesLeftThisHour()) >= hb.QUERIES_PER_RUN + 2) {
     meta = await hbMeta({ searchSlot: slotKey, runs: (meta.runs || 0) + 1 });
     out.search = await buyersSearch(cfg, meta.runs - 1);
@@ -2519,8 +2543,8 @@ async function buyersAsk(q, cfg) {
   if (q.cmd) {
     await setConfig({ hiddenBuyers: q.cmd === 'on' });
     await telegram.say(chat, q.cmd === 'on'
-      ? '🎯 Hidden buyers ON: new threads checked every hour, BHW searched at 9 AM, 2 PM and 8 PM, top 10 at 9 PM. List only - nothing is sent to anyone.'
-      : '🎯 Hidden buyers OFF. The new-threads database goes back to every 3 hours.');
+      ? '🎯 Hidden buyers ON: new threads checked every 15 min, top 10 at 9 PM. List only - nothing is sent to anyone.'
+      : '🎯 Hidden buyers OFF. Casino / peptide pings and the new-threads database keep running every 15 min.');
     return;
   }
   const now = Date.now();
@@ -5578,6 +5602,11 @@ export async function pollTaps() {
         await telegram.ackTap(ev.id, w ? `Searching "${w}"…` : 'That button is from an old list - send "keywords" again.');
         if (w) await kwRun(w, cfg).catch((e) => log(`keyword search: ${e.message}`, 'error'));
       }
+      done++;
+      continue;
+    }
+    if (ev.kind === 'tap' && ev.action === 'px') {   // 1.36.0 niche ping ✗
+      await telegram.ackTap(ev.id, await pingTap(ev).catch((e) => `Could not do that: ${e.message}`));
       done++;
       continue;
     }

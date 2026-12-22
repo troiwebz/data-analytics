@@ -94,8 +94,9 @@ export const DEFAULT_CONFIG = {
   // draft on the account), no public reply text or Post Public buttons on Telegram. Only the HAF PM (DM) goes out.
   strictScreen: true,   // 1.34.0: the public-reply switch and the board-check switch are removed - public replies are deleted from the code and the HAF/WTB board check is always on
     // strictScreen (1.33.2): PM + card only for a post asking for paid work
+  hiddenBuyersSearch: false,   // 1.36.0: the 3-a-day keyword search is off (new + bumped come from What's new)
   hiddenBuyers: true,          // 1.35.0: hidden buyers - hourly new-threads read + 3 small searches a day, list only, never contacted
-  newDbOn: true, newDbEveryMin: 180, newDbAlerts: true, newDbWords: ['casino', 'peptide', 'gambling', 'igaming'],   // 1.33.0 new-threads database
+  newDbOn: true, newDbEveryMin: 15, newDbAlerts: true, newDbWords: ['casino', 'peptide', 'gambling', 'igaming', 'betting', 'sportsbook', 'sarms'],   // 1.33.0 new-threads database; 1.36.0 every 15 min + niche pings (new and bumped)
   wtbOn: true, wtbAll: true, wtbPerDay: 50, wtbCats: ['seo', 'ads', 'social:reddit', 'content:articles'],
   feedUrl: FEED_URL,
 
@@ -775,7 +776,7 @@ Thanks!!`
   }
 };
 
-export const CONFIG_VERSION = 39;
+export const CONFIG_VERSION = 40;
 
 /**
  * Upgrade settings saved by an older version of the extension without
@@ -997,6 +998,14 @@ export async function migrateConfig() {
     next.nightMode = false;
     delete next.allowAutoPublic;
     delete next.legacyApprovals;
+  }
+  if (v < 40) {
+    // 1.36.0: the new-threads read every 15 min with niche pings for new AND bumped threads; more casino/peptide words.
+    // Only the shipped values move: a number or word list you set yourself stays.
+    if (next.newDbEveryMin == null || Number(next.newDbEveryMin) === 180) next.newDbEveryMin = 15;
+    const old = ['casino', 'peptide', 'gambling', 'igaming'];
+    if (!Array.isArray(next.newDbWords) || (next.newDbWords.length === old.length && old.every((w) => next.newDbWords.includes(w)))) next.newDbWords = DEFAULT_CONFIG.newDbWords.slice();
+    if (next.hiddenBuyersSearch == null) next.hiddenBuyersSearch = false;
   }
   if (v < 31) next.telegramOtherSources = false;   // the phone is for Hire a Freelancer; the rest lives on the dashboard
   next.templateDefaults = textStamp(DEFAULT_CONFIG);

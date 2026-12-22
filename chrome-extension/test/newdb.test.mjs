@@ -98,7 +98,7 @@ globalThis.__newPages = [
 sent = [];
 r = await bg.__newDbTickForTest();
 ok('later read: 1 page (reached what was saved), 2 new', globalThis.__newCalls === 1 && r.fresh === 2, { calls: globalThis.__newCalls, r });
-ok('watch words ping at once: casino and peptide', sent.filter((m) => /^🔔 <b>casino<\/b>/.test(m.text)).length === 1 && sent.filter((m) => /^🔔 <b>peptide<\/b>/.test(m.text)).length === 1 && sent.every((m) => /<a href=/.test(m.text)), sent.map((m) => m.text));
+ok('watch words ping at once: casino and peptide, one message grouped by category (1.36.0)', sent.filter((m) => /^🔔 <b>🎰 Casino \(1\) · 🧪 Peptides \(1\)<\/b>/.test(m.text)).length === 1 && sent.every((m) => /<a href=/.test(m.text)), sent.map((m) => m.text));
 ok('reply counts move for known threads', bags.local.newDb['10'].replyCount === 6);
 
 // ---- "new" in Telegram: no fresh read within 10 min, answered from the database

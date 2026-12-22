@@ -86,7 +86,7 @@ bags.local.newDbMeta = { ...bags.local.newDbMeta, cursor: now - 2 * H, nextAt: 0
 let r = await bg.__newDbTickForTest();
 ok('database read: 2 hidden buyers saved (the discussion, the HAF post and the seller are not)', r.hidden === 2 && Object.keys(bags.local.hiddenBuyers || {}).sort().join() === '10,11', { r, hb: Object.keys(bags.local.hiddenBuyers || {}) });
 r = await bg.__newDbTickForTest();
-ok('next database read waits only 1 hour now (not 3)', r.skipped === 'not due' && bags.local.newDbMeta.nextAt - Date.now() <= 60 * 60000 + 5000 && bags.local.newDbMeta.nextAt - Date.now() > 55 * 60000, bags.local.newDbMeta.nextAt - Date.now());
+ok('1.36.0: next database read waits 15 min', r.skipped === 'not due' && bags.local.newDbMeta.nextAt - Date.now() <= 15 * 60000 + 5000 && bags.local.newDbMeta.nextAt - Date.now() > 14 * 60000, bags.local.newDbMeta.nextAt - Date.now());
 
 // ---- the hourly message
 sent = [];
@@ -99,6 +99,17 @@ sent = [];
 r = await bg.__buyersTickForTest({ now: t1 + 10 * 60000 });
 ok('nothing new = no message (and never twice for the same thread)', !r.hourly && !sent.length, { r, sent });
 
+// ---- 1.36.0: the keyword search is off unless switched on
+{
+  const { config } = await chrome.storage.local.get('config');
+  ok('1.36.0: keyword search is off by default after the update', config.hiddenBuyersSearch === false, config.hiddenBuyersSearch);
+  const t9x = Date.UTC(2026, 11, 22, 2, 15);
+  globalThis.__searchCalls = 0;
+  const rr = await bg.__buyersTickForTest({ now: t9x });
+  ok('1.36.0: 9 AM with the search off reads no search page', !rr.search && globalThis.__searchCalls === 0, rr);
+  bags.local.config = { ...config, hiddenBuyersSearch: true };
+  bags.local.hiddenBuyersMeta = { searchSlot: 'done' };
+}
 // ---- the search, three times a day
 globalThis.__searchCalls = 0;
 globalThis.__searchPages = [
@@ -128,7 +139,7 @@ ok('…not again the same evening', !sent.some((m) => /Hidden buyers today/.test
 sent = []; await bg.__buyersAskForTest('buyers today', cfg);
 ok('"buyers today" answers from the store, no BHW page', /Hidden buyers today/.test(sent[0]?.text || ''), sent);
 sent = []; await bg.__buyersAskForTest('buyers off', cfg);
-ok('"buyers off" switches it off; database back to every 3 h', bags.local.config.hiddenBuyers === false && /OFF/.test(sent[0].text));
+ok('"buyers off" switches it off; pings keep running', bags.local.config.hiddenBuyers === false && /OFF/.test(sent[0].text));
 r = await bg.__buyersTickForTest({ now: t21 + 3 * 3600000 });
 ok('off = nothing runs', r.skipped === 'off', r);
 
