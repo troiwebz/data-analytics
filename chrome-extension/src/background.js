@@ -3601,6 +3601,7 @@ const searchPage = (firstUrl, n) => {
 };
 
 /** "radar", "radar on|off|now|help", "radar count 4", "next <word>", "family", "add", "drop", "mute", "unmute". True when the message was for Radar. */
+export const __radarCommandForTest = (b, c) => radarCommand(b, c);
 async function radarCommand(body, cfg) {
   const text = String(body || '').trim();
   let x;
@@ -3656,7 +3657,7 @@ async function radarCommand(body, cfg) {
     return true;
   }
   if ((x = text.match(/^\/?block\s+([a-z0-9-]+)\s*[.!]?$/i))) { const r = await runBlock(x[1].toLowerCase(), { force: true }); if (!r.sent) await telegram.say(cfg.telegramChatId, r.error ? `📋 ${r.error}` : r.skipped === 'wall' ? '📋 BHW showed a wall recently; reading is paused for a while.' : r.skipped === 'busy' ? '📋 A block is already running.' : '📋 Nothing new in that block right now.'); return true; }
-  if (/^\/?new(\s*today)?\s*[.!]?$/i.test(text)) { await sendNewToday(cfg); return true; }
+  if (/^\/?new(\s*today)?\s*[.!]?$/i.test(text)) { await newAsk(ndb.parseNew(text.replace(/^\//, '').toLowerCase(), { tz: zoneOf(cfg), parseWhen: kws.parseWhen }), cfg); return true; }   // 1.35.1: the database, not the old 2-page reader
   if ((x = text.match(/^\/?new\s*threads?\s*(on|off|now)?\s*[.!]?$/i))) {
     const verb = (x[1] || 'now').toLowerCase();
     if (verb === 'on' || verb === 'off') { await setRadarCfg({ newWatch: verb === 'on', newQuiet: verb !== 'on' }); await telegram.say(cfg.telegramChatId, verb === 'on' ? '🆕 New-thread watch is ON: every 10 minutes, every thread started or answered on BHW with under 10 replies, never twice.' : '🆕 New-thread watch is OFF. Send "new threads on" to start it again.'); return true; }
@@ -3934,7 +3935,7 @@ async function takeAsk(ev, cfg) {
   if (plan.kind === 'watch') { await telegram.say(chat, '🔎 Background alerts are off so BHW sees fewer pages. Send the word itself to search it now.'); return true; }
   if (plan.kind === 'new') { const q = ndb.parseNew(`new ${(plan.terms || [])[0] || ''}`.trim(), { tz: zoneOf(cfg), parseWhen: kws.parseWhen }); if (q) { await newAsk(q, cfg); return true; } }   // 1.33.0: from the database
   const word = String((plan.terms || [])[0] || '').trim().split(/\s+/).slice(0, 4).join(' ');
-  if (!word) { await sendNewToday(cfg); return true; }
+  if (!word) { await newAsk(ndb.parseNew('new', { tz: zoneOf(cfg), parseWhen: kws.parseWhen }), cfg); return true; }   // 1.35.1
   await kwRun(word, cfg);
   return true;
 }

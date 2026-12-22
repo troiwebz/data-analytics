@@ -157,5 +157,15 @@ globalThis.__newPages = [
 r = await bg.__newDbTickForTest({ force: true });
 const m2 = bags.local.newDbMeta;
 ok('next read: page 1, then straight to page 3 and on until the old point (3 pages), gap covered', globalThis.__newCalls === 3 && r.reached && !m2.resume && m2.cursor > now - H && bags.local.newDb['43'] && bags.local.newDb['44'] && bags.local.newDb['50'], { calls: globalThis.__newCalls, r: { reached: r.reached, lastPage: r.lastPage }, m2 });
+// ---- 1.35.1: "new" / "New today" typed in Telegram reach the database (an older handler sent them to the 2-page reader)
+for (const k of Object.keys(bags.local)) if (/wall|backoff|Until|bhwCheck/i.test(k)) delete bags.local[k];
+bags.local.newDbMeta = { ...bags.local.newDbMeta, lastRead: Date.now(), resume: null };
+for (const body of ['New today', 'new']) {
+  sent = [];
+  const took = await bg.__radarCommandForTest(body, cfgDb);
+  const last = sent[sent.length - 1];
+  ok(`"${body}" is answered from the database (not the old 2-page reader)`, took === true && /Database: \d+ threads/.test(last?.text || '') && !sent.some((m) => /Reading BHW's newest threads/.test(m.text)), sent.map((m) => m.text.slice(0, 100)));
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(0);
