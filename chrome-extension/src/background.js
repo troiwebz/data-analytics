@@ -2368,9 +2368,14 @@ async function readNewest({ stopAt, maxPages = ndb.DB_MAX_PAGES, lane = '', jump
 // ---- 1.36.0 niche pings: new AND bumped threads with a watch word, once each, grouped by category ------------------
 // Rows come from the same What's new read the database makes (every 15 min) - no extra BHW page. List only.
 const PING_KEY = 'nichePings';
-async function nichePing(rows, db, words, cfg, { skipTitle = [SELLER_TITLE, WELCOME_TITLE] } = {}) {
-  const { [PING_KEY]: st0 } = await chrome.storage.local.get(PING_KEY);
+const PING_LOG = 'nicheLog';
+async function nichePing(rows, db, words, cfg, { skipTitle = [SELLER_TITLE, WELCOME_TITLE], send = true } = {}) {
+  const { [PING_KEY]: st0, [PING_LOG]: log0 = {} } = await chrome.storage.local.get([PING_KEY, PING_LOG]);
   let st = st0 || { pinged: {}, muted: {} };
+  // 1.36.1: every hit goes into the niche log (behind "ping today"), pinged or not
+  const hits = ping.pickPings(rows, { words, store: {}, skipForum: DB_SKIP_FORUM, skipTitle, freshHours: ping.LOG_DAYS * 24 });
+  await chrome.storage.local.set({ [PING_LOG]: ping.logMerge(log0, hits) });
+  if (!send) return 0;
   // threads the old single-thread ping already sent count as pinged
   for (const [id, v] of Object.entries(db || {})) if (v && v.alerted && !st.pinged[id]) st.pinged[id] = v.alerted;
   const leadIds = new Set((await getLeads().catch(() => [])).map((l) => String(l.threadId)));
@@ -2392,6 +2397,46 @@ async function pingTap(ev) {
 export const __nichePingForTest = (rows, db, words, cfg) => nichePing(rows, db, words, cfg);
 export const __pingTapForTest = (ev) => pingTap(ev);
 
+/**
+ * 1.36.1 "ping": a fresh What's new read (when the last one is over 10 min old), then the casino / peptide / SEO
+ * buyers / watch threads - new and bumped - from the niche log. "ping today" / "ping 6h" / "ping casino today":
+ * from the log only, no BHW page. What it lists counts as pinged, so the 15-min ping does not send it again.
+ */
+async function pingAsk(q, cfg) {
+  const chat = cfg.telegramChatId;
+  let note = '';
+  if (q.fresh) {
+    const meta = await dbMeta();
+    if (Date.now() - (meta.lastRead || 0) <= 10 * 60000) note = `ℹ️ Last read ${Math.max(1, Math.round((Date.now() - meta.lastRead) / 60000))} min ago - no new read needed.`;
+    else if (await walled() || await radarPaused()) note = '⚠️ BHW\'s check is up, so no fresh read - this is from the saved log.';
+    else if (await hafBusy()) note = 'ℹ️ HAF is being read right now - this is from the saved log; send ping again in a minute.';
+    else {
+      await telegram.say(chat, '📡 Reading BHW\'s newest threads now (new + bumped, ~30 s)…');
+      const r = await dbRead(cfg, { lane: 'user', alerts: false });
+      if (/signed out/.test(r.stopped || '')) note = '⚠️ This Chrome is signed out of BHW - sign in on the server. This is from the saved log.';
+      else if (r.stopped) note = `⚠️ The read stopped${/blocked/i.test(r.stopped) ? ' (BHW showed its check - solve it on the server and send "resume")' : `: ${h(r.stopped)}`}. This is from the saved log.`;
+      else note = `✅ Fresh read: ${r.pages} page(s).`;
+    }
+  }
+  const { [PING_KEY]: st = { pinged: {}, muted: {} }, [PING_LOG]: plog = {} } = await chrome.storage.local.get([PING_KEY, PING_LOG]);
+  const list = ping.pickLog(plog, q, { muted: st.muted || {} });
+  await telegram.sendCard(chat, ping.formatPingList(list, q, { tz: zoneOf(cfg), pinged: st.pinged || {}, note }), null);
+  await chrome.storage.local.set({ [PING_KEY]: ping.remember(st, list.map((v) => v.threadId)) });
+  return list.length;
+}
+const pingDayStart = (cfg) => (offset) => {
+  const tz = zoneOf(cfg);
+  const ymd = new Intl.DateTimeFormat('en-CA', { timeZone: tz || undefined, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() + offset * 86400000));
+  return ndb.dayStart(ymd, tz);
+};
+async function pingCommand(body, cfg) {
+  const q = ping.parsePing(body, { dayStart: pingDayStart(cfg) });
+  if (!q) return false;
+  await pingAsk(q, cfg);
+  return true;
+}
+export const __pingCommandForTest = (body, cfg) => { fastRuns = true; return pingCommand(body, cfg); };
+
 /** Save rows into the database; watch words ping for threads saved for the first time (never on the very first fill). */
 async function dbSave(rows, cfg, { alerts = true } = {}) {
   if (!rows || !rows.length) return { fresh: 0 };
@@ -2402,8 +2447,9 @@ async function dbSave(rows, cfg, { alerts = true } = {}) {
   const r = ndb.mergeDb(db, rows, { skipForum: DB_SKIP_FORUM, skipTitle: [SELLER_TITLE, WELCOME_TITLE, ...(muted ? [muted] : [])] });
   let pinged = 0;
   const words = dbWords(cfg);
-  if (alerts && !first && words.length && cfg.newDbAlerts !== false && cfg.telegramChatId && await telegram.hasToken().catch(() => false)) {
-    pinged = await nichePing(rows, r.db, words, cfg, { skipTitle: [SELLER_TITLE, WELCOME_TITLE, ...(muted ? [muted] : [])] }).catch((e) => { log(`niche ping: ${e.message}`, 'error'); return 0; });
+  if (words.length && !first) {
+    const send = alerts && cfg.newDbAlerts !== false && !!cfg.telegramChatId && await telegram.hasToken().catch(() => false);
+    pinged = await nichePing(rows, r.db, words, cfg, { skipTitle: [SELLER_TITLE, WELCOME_TITLE, ...(muted ? [muted] : [])], send }).catch((e) => { log(`niche ping: ${e.message}`, 'error'); return 0; });
   }
   await chrome.storage.local.set({ [NEWDB]: r.db });
   const hidden = await hbAdd(r.fresh.map((id) => r.db[id]), 'new').catch(() => 0);   // 1.35.0
@@ -2415,7 +2461,7 @@ async function dbSave(rows, cfg, { alerts = true } = {}) {
  * A read stopped by BHW's check or the page limit leaves a resume point - { stopAt, page, topAt } - and the next read
  * does the new part first, then jumps to that page and carries on, up to 25 pages, until the gap is covered.
  */
-async function dbRead(cfg, { lane = '' } = {}) {
+async function dbRead(cfg, { lane = '', alerts = true } = {}) {
   const meta = await dbMeta();
   const now = Date.now();
   const res = meta.resume || null;
@@ -2425,7 +2471,7 @@ async function dbRead(cfg, { lane = '' } = {}) {
   try {
     got = await readNewest({ stopAt, lane, maxPages: res ? ndb.DB_CATCHUP_PAGES : ndb.DB_MAX_PAGES, jump: res ? { page: res.page, topAt: res.topAt } : null });
   } finally { await jobEnd(); }
-  const saved = await dbSave(got.rows, cfg);
+  const saved = await dbSave(got.rows, cfg, { alerts });
   const next = { ...meta, lastTry: now };
   if (got.reached) Object.assign(next, { cursor: now, lastRead: now, lastPages: got.pages, lastFresh: saved.fresh, resume: null, busy: false });
   else {
@@ -4518,12 +4564,18 @@ async function takeAnswerReply(ev, cfg) {
 export const GUIDE = [
   '📌 <b>HAF Watcher - shortcuts</b>',
   '',
-  '🆕 <b>New threads</b> (saved every 3 h, kept 7 days)',
+  '🆕 <b>New threads</b> (saved every 15 min, kept 7 days)',
   '<b>new</b> · <b>new 1 hour</b> · <b>new 12 hours</b> · <b>new today</b> · <b>new yesterday</b> · <b>new 3d</b>',
   '<b>new casino</b> · <b>new peptide today</b> - one topic',
   'Buttons: 🛒 Buyers · 💬 Generic · All · topics',
   '🔔 <b>new words</b> · <b>new add &lt;word&gt;</b> · <b>new drop &lt;word&gt;</b> - instant alert words',
   '🎯 <b>buyers today</b> · <b>buyers yesterday</b> - hidden buyers outside HAF (list only) · <b>buyers off</b> / <b>buyers on</b>',
+  '',
+  '📡 <b>Ping</b> (casino · peptides · SEO buyers · 👀 watch: cloak, replica) - new + bumped, list only',
+  '<b>ping</b> - fresh read (if none in 10 min), last 1 hour',
+  '<b>ping casino</b> · <b>ping peptide</b> · <b>ping seo</b> · <b>ping replica</b> - one topic or word, fresh, last 24 h',
+  '<b>ping today</b> · <b>ping yesterday</b> · <b>ping 6h</b> · <b>ping casino today</b> - saved list, no BHW page',
+  '🔔 Auto ping every 15 min · ✗ on a ping hides that thread',
   '',
   '🔎 <b>Search a word</b>',
   '<b>peptide</b> - last 30 days',
@@ -4584,7 +4636,8 @@ const HELP = [
   '<b>online</b> - how many are on BHW right now and today so far · <b>online now</b> - read it this minute · <b>online quiet</b> / <b>online every</b> - the half-hour message off / on · <b>online on</b> / <b>online off</b>',
   '',
   '<b>Search</b>',
-  '<b>new</b> · <b>new 12 hours</b> · <b>new today</b> · <b>new yesterday</b> · <b>new 3d</b> · <b>new casino today</b> - new threads from the 7-day database (BHW read every 3 h, plus a quick top-up when you ask): 🛒 Buyers / 💬 Generic / All and topic buttons',
+  '<b>new</b> · <b>new 12 hours</b> · <b>new today</b> · <b>new yesterday</b> · <b>new 3d</b> · <b>new casino today</b> - new threads from the 7-day database (BHW read every 15 min, plus a quick top-up when you ask): 🛒 Buyers / 💬 Generic / All and topic buttons',
+  '<b>ping</b> · <b>ping casino</b> · <b>ping today</b> · <b>ping 6h</b> · <b>ping seo yesterday</b> - casino / peptides / SEO buyers / 👀 watch (cloak, replica), new + bumped; plain ping and ping &lt;topic&gt; read BHW fresh if the last read is over 10 min old, with a time it is the saved list only',
   '<b>new words</b> · <b>new add &lt;word&gt;</b> · <b>new drop &lt;word&gt;</b> - alert words (a ping as soon as a new thread has one) · <b>new off</b> / <b>new on</b> - the 3-hour reads',
   '<b>casino</b> (any word) - one BHW search for that word: newest threads of the last 30 days, up to 5 pages, duplicates removed. Counts first (🆕 New = not shown to you before / 💼 HAF = Hire a Freelancer + Want to Buy / All), then tap New / HAF / All / Buyers / Services / Questions / Low replies for the list (title = link, replies, NEW or (n) shown before, +k replies since)',
   '<b>casino today</b> / <b>casino yesterday</b> / <b>casino friday</b> / <b>casino 3d</b> / <b>casino 20 dec</b> / <b>casino 18-21 dec</b> / <b>casino since 19 dec</b> - the same search, only threads started on those days (last 30 days at most)',
@@ -5625,6 +5678,7 @@ export async function pollTaps() {
       done++;
       continue;
     }
+    if (ev.kind === 'reply' && await pingCommand(ev.body, cfg).catch(async (e) => { await telegram.say(cfg.telegramChatId, `📡 Ping did not work: ${e.message}`).catch(() => {}); return true; })) { done++; continue; }   // 1.36.1
     if (ev.kind === 'reply' && await radarCommand(ev.body, cfg).catch(() => false)) { done++; continue; }
     if (ev.kind === 'reply' && await pulseCommand(ev.body, cfg).catch(() => false)) { done++; continue; }
 

@@ -52,7 +52,7 @@ globalThis.setTimeout = (f, ms, ...a) => realSetTimeout(f, Math.min(ms, 5), ...a
 // 1.29.2: much lighter background reading - HAF and WTB only.
 ok('1.32.5: HAF quick check every 6 min by default, 10 slow', DEFAULT_CONFIG.hafQuickSeconds === 360 && DEFAULT_CONFIG.hafSlowSeconds === 600);
 ok('full check every 15 min, message list hourly', DEFAULT_CONFIG.pollMinutes === 15 && DEFAULT_CONFIG.pmCheckMinutes === 60);
-ok('settings version 40', CONFIG_VERSION === 40);
+ok('settings version 41', CONFIG_VERSION === 41);
 bags.local.config = { ...DEFAULT_CONFIG, enabled: true, hafQuickSeconds: 90, hafSlowSeconds: 300, pollMinutes: 6, pmCheckMinutes: 15, configVersion: 38, sleepEnabled: false, quietStart: '', quietEnd: '' };
 await migrateConfig();
 let cfg = await cfgMod.getConfig();

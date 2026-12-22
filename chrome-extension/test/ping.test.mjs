@@ -121,5 +121,48 @@ const { migrate } = await import('../src/config.js').catch(() => ({}));
 const c = (await chrome.storage.local.get('config')).config;
 ok('defaults: read every 15 min, betting/sportsbook/sarms added', DEFAULT_CONFIG.newDbEveryMin === 15 && ['betting', 'sportsbook', 'sarms'].every((w) => DEFAULT_CONFIG.newDbWords.includes(w)));
 
+
+// ---- 1.36.1: SEO buyers + 👀 watch, the "ping" command
+ok('SEO buyer phrase -> 🔎 SEO buyers; plain "seo" talk is not', ping.catOf(ping.wordHit('Need SEO services for my clinic', ping.DEFAULT_WORDS)).key === 'seo' && !ping.wordHit('Is SEO dead in 2027?', ping.DEFAULT_WORDS));
+ok('cloaker / cloaking / replica -> 👀 Watch (learning)', ['Best cloaker for FB', 'Cloaking for Google ads?', 'Replica watches traffic'].every((t) => ping.catOf(ping.wordHit(t, ping.DEFAULT_WORDS)).key === 'watch'));
+const P = (t) => ping.parsePing(t, { dayStart: (d) => now - (d === 0 ? 2 : 26) * H });
+ok('parse: ping = fresh, last 1 h', P('ping').fresh && Math.round((now - P('ping').fromMs) / H) === 1);
+ok('parse: ping casino = fresh, casino only, last 24 h', P('ping casino').fresh && P('ping casino').cat === 'casino' && Math.round((now - P('ping casino').fromMs) / H) === 24);
+ok('parse: ping gambling / igaming -> casino; ping seo; ping cloaking -> watch', P('ping gambling').cat === 'casino' && P('ping seo').cat === 'seo' && P('ping cloaking').cat === 'watch');
+ok('parse: ping today / ping yesterday / ping 6h / ping casino today = saved list, no fresh read', !P('ping today').fresh && !P('ping yesterday').fresh && !P('ping 6h').fresh && P('ping casino today').cat === 'casino' && !P('ping casino today').fresh);
+ok('parse: "pinging" / "ping-pong" are not commands', P('pinging') === null && P('ping-pong') === null);
+
+// background: log, "ping today" from the log, "ping" with a fresh read
+bags.local.nicheLog = {}; bags.local.nichePings = { pinged: {}, muted: {} };
+sent = [];
+const logRows = [R(201, 'Casino affiliate needs traffic', { lastH: 1.5 }), R(202, 'Looking for SEO agency for dental clinic', { lastH: 0.3 }), R(203, 'Replica sneakers store growth', { lastH: 0.2 }), R(204, 'Peptide brand ads', { lastH: 0.4 })];
+await bg.__nichePingForTest(logRows, {}, ping.DEFAULT_WORDS, { ...cfg });
+ok('every hit goes into the niche log', ['201', '202', '203', '204'].every((id) => bags.local.nicheLog[id]), Object.keys(bags.local.nicheLog));
+const autoMsg = sent[0] ? sent[0].text : '';
+ok('auto ping shows 🔎 SEO buyers and 👀 Watch as their own groups', /🔎 SEO buyers \(1\)/.test(autoMsg) && /👀 Watch \(learning\) \(1\)/.test(autoMsg), autoMsg);
+sent = []; globalThis.__newCalls = 0;
+await bg.__pingCommandForTest('ping casino today', { ...cfg });
+ok('"ping casino today": casino only, from the log, no BHW page', sent.length === 1 && /Casino/.test(sent[0].text) && /t\.201/.test(sent[0].text) && !/t\.202/.test(sent[0].text) && globalThis.__newCalls === 0, sent.map((m) => m.text));
+ok('…already pinged ones carry ✓', /✓ pinged/.test(sent[0].text));
+// fresh read
+globalThis.__newPages = [{ rows: [R(301, 'Need casino SEO links fast', { lastH: 0.05 }), R(302, 'Sportsbook site traffic', { rep: 2, startH: 50, lastH: 0.05, last: 'other' })], next: false }];
+globalThis.__newCalls = 0;
+bags.local.newDbMeta = { ...(bags.local.newDbMeta || {}), lastRead: now - 30 * 60000, cursor: now - 30 * 60000, resume: null };
+bags.local.newDb = bags.local.newDb && Object.keys(bags.local.newDb).length ? bags.local.newDb : { 1: { threadId: '1', title: 'x', at: new Date(now).toISOString() } };
+sent = [];
+await bg.__pingCommandForTest('ping', { ...cfg });
+ok('"ping": last read 30 min ago -> fresh read (1 page)', globalThis.__newCalls === 1, globalThis.__newCalls);
+ok('"ping": the new casino thread and the bumped sportsbook thread are in the answer', sent.some((m) => /📡 <b>Ping<\/b>/.test(m.text) && /t\.301/.test(m.text) && /t\.302/.test(m.text) && /🔄 bumped/.test(m.text)), sent.map((m) => m.text.slice(0, 300)));
+ok('"ping": no separate 🔔 auto message for the same threads', !sent.some((m) => /^🔔/.test(m.text)), sent.map((m) => m.text.slice(0, 60)));
+sent = []; globalThis.__newCalls = 0;
+await bg.__pingCommandForTest('ping', { ...cfg });
+ok('"ping" again within 10 min: no new read, says so', globalThis.__newCalls === 0 && sent.some((m) => /no new read needed/.test(m.text)), sent.map((m) => m.text.slice(-200)));
+sent = [];
+await bg.__nichePingForTest([R(301, 'Need casino SEO links fast', { lastH: 0.05 })], {}, ping.DEFAULT_WORDS, { ...cfg });
+ok('the 15-min auto ping does not resend what "ping" already showed', sent.length === 0);
+ok('nothing opened a PM or reply page', !opened.some((u) => /conversations|reply/.test(u)), opened);
+const { GUIDE } = bg;
+ok('pinned shortcuts list ping, ping casino, ping today', /<b>ping<\/b>/.test(GUIDE) && /ping casino/.test(GUIDE) && /ping today/.test(GUIDE));
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);
