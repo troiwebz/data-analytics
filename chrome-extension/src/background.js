@@ -2627,7 +2627,7 @@ async function newAsk(q, cfg) {
   const g = ndb.groupsDb(items);
   const label = `${q.label}${q.topic ? ` · ${kws.TOPIC_LABELS[q.topic] || 'Other'}` : q.word ? ` · "${q.word}"` : ''}`;
   await chrome.storage.local.set({ [DB_LAST]: { kw: `New - ${label}`, at: Date.now(), groups: g } });
-  const every = Math.max(60, Number(cfg.newDbEveryMin) || ndb.DB_EVERY_MIN);
+  const every = Math.max(15, Number(cfg.newDbEveryMin) || 15);   // 1.36.4: the read is every 15 min
   let text = ndb.formatDbSummary(g, { label: q.label, topic: q.topic, word: q.word, saved: Object.keys(db).length, lastRead: meta.lastRead, nextRead: meta.lastRead ? meta.lastRead + every * 60000 : 0, tz: zoneOf(cfg), words: dbWords(cfg), on: cfg.newDbOn !== false });
   if (note) text += `\n\n${note}`;
   await telegram.sendCard(chat, text, ndb.dbKeyboard(g, { topics: !q.topic && !q.word }));

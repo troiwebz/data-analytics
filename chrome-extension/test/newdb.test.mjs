@@ -108,7 +108,7 @@ let sm = sent[sent.length - 1];
 ok('"new" right after a read: no BHW page, counts from the database', globalThis.__newCalls === 0 && /<b>5<\/b> threads · 🆕 <b>5<\/b> new to you/.test(sm.text), sm.text);
 ok('Buyers / Generic counts and topics line', /🛒 Buyers[^:]*: <b>3<\/b>/.test(sm.text) && /💬 Generic[^:]*: <b>2<\/b>/.test(sm.text) && /Casino \/ gambling 1/.test(sm.text) && /Peptides 2/.test(sm.text), sm.text);
 const row1 = sm.kb.inline_keyboard[0].map((b) => b.text).join(' | ');
-ok('buttons: Buyers / Generic / All, then topics', row1 === '🛒 Buyers (3 new) | 💬 Generic (2 new) | All (5 new)' && JSON.stringify(sm.kb).includes('db:t-peptide'), sm.kb);
+ok('buttons: Buyers / Generic / All, then topics', row1 === '🛒 Buyers 3/3 | 💬 Generic 2/2 | All 5/5' && JSON.stringify(sm.kb).includes('db:t-peptide'), sm.kb);
 sent = []; await bg.__dbTapForTest({ action: 'db', threadId: 'buyers' }, cfgDb);
 ok('tap Buyers: 3 links, NEW', (sent[0].text.match(/🆕 NEW <a href=/g) || []).length === 3 && !/Is PBN dead/.test(sent[0].text), sent[0].text);
 sent = []; await bg.__newAskForTest('new peptide', cfgDb);

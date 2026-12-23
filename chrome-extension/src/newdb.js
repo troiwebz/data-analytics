@@ -140,13 +140,15 @@ export function formatDbSummary(g, { label = 'last 24 h', topic = '', word = '',
     if (tops.length) lines.push(`Topics: ${tops.join(' · ')}`);
   }
   if (words.length) lines.push(`🔔 Alert words: ${words.map(esc).join(', ')}`);
-  lines.push('', '<b>Tap a button</b> for the list.');
+  lines.push('', '<b>Tap a button</b> for the list. Buttons: <b>new for you / all</b>.');
   return lines.join('\n');
 }
 
 /** Row 1: Buyers / Generic / All; then the topics with something in them (not when the list is one topic already). */
 export function dbKeyboard(g, { topics = true } = {}) {
-  const btn = (k) => ({ text: `${DB_LABELS[k]} (${g[k].filter((i) => !i.seen).length} new)`, callback_data: `db:${k}` });   // 1.36.3: new-to-you count
+  // 1.36.4: short names so Telegram never cuts the numbers off - "Casino 1/3" = 1 new for you / 3 in all
+  const short = (k) => String(DB_LABELS[k] || k).split(' / ')[0];
+  const btn = (k) => ({ text: `${short(k)} ${g[k].filter((i) => !i.seen).length}/${g[k].length}`, callback_data: `db:${k}` });
   const rows = [['buyers', 'generic', 'all'].filter((k) => g[k].length).map(btn)].filter((r) => r.length);
   if (topics) {
     const keys = [...TOPICS.map(([k]) => `t-${k}`), 't-other'].filter((k) => g[k] && g[k].length);

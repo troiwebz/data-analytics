@@ -1,6 +1,7 @@
 // 1.31.3: one line per version - sent to Telegram after an update lands ("✅ updated 1.31.2 -> 1.31.3").
 // Add the new version's line here with every release.
 export const CHANGES = {
+  '1.36.4': 'new: button numbers no longer cut off - short names like Casino 1/3 (1 new for you / 3 in all); "next" read time shows the real 15 min.',
   '1.36.3': 'Cleaner lists: a thread you were already shown is not listed again - only a count ("5 already shown"); buttons show how many are new for you. new / topic lists no longer show Hire a Freelancer or Want to Buy threads - those come as their own cards.',
   '1.36.2': 'Pinned shortcuts updated: 📡 ping commands at the top, cool off added. Nothing else changed.',
   '1.36.1': '📡 ping: a fresh read of BHW\'s newest threads (if none in the last 10 min), then casino / peptides / SEO buyers / 👀 watch threads, new and bumped, from the last hour. ping casino (or peptide, seo, replica, any word) = that one only, last 24 h. ping today / yesterday / 6h = the saved list, no BHW page. New: 🔎 SEO buyers (need seo, looking for seo, seo service, hire seo...) and 👀 Watch (learning): cloak, replica - to see what others do, never a lead or PM. Shortcuts pinned again. List only - nothing is sent to anyone; HAF is unchanged.',
