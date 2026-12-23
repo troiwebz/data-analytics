@@ -133,7 +133,7 @@ export function formatDbSummary(g, { label = 'last 24 h', topic = '', word = '',
   if (!g.all.length) { lines.push('Nothing in this window yet.'); return lines.join('\n'); }
   const nw = (l) => l.filter((i) => !i.seen).length;
   lines.push(`<b>${g.all.length}</b> threads · 🆕 <b>${nw(g.all)}</b> new to you`);
-  lines.push(`🛒 Buyers (want to hire / need, HAF, Want to Buy): <b>${g.buyers.length}</b> (${nw(g.buyers)} new)`);
+  lines.push(`🛒 Buyers (want to hire / need, outside HAF and Want to Buy): <b>${g.buyers.length}</b> (${nw(g.buyers)} new)`);
   lines.push(`💬 Generic (questions, discussions): <b>${g.generic.length}</b> (${nw(g.generic)} new)`);
   if (!topic && !word) {
     const tops = [...TOPICS.map(([k]) => k), 'other'].filter((k) => g[`t-${k}`].length).map((k) => `${TOPIC_LABELS[k] || 'Other'} ${g[`t-${k}`].length}`);
@@ -146,7 +146,7 @@ export function formatDbSummary(g, { label = 'last 24 h', topic = '', word = '',
 
 /** Row 1: Buyers / Generic / All; then the topics with something in them (not when the list is one topic already). */
 export function dbKeyboard(g, { topics = true } = {}) {
-  const btn = (k) => ({ text: `${DB_LABELS[k]} (${g[k].length})`, callback_data: `db:${k}` });
+  const btn = (k) => ({ text: `${DB_LABELS[k]} (${g[k].filter((i) => !i.seen).length} new)`, callback_data: `db:${k}` });   // 1.36.3: new-to-you count
   const rows = [['buyers', 'generic', 'all'].filter((k) => g[k].length).map(btn)].filter((r) => r.length);
   if (topics) {
     const keys = [...TOPICS.map(([k]) => `t-${k}`), 't-other'].filter((k) => g[k] && g[k].length);

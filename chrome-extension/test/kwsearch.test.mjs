@@ -72,7 +72,7 @@ const g0 = kws.groupsOf(kws.markSeen([R(11, 'Need casino SEO', { rep: 1 }), R(12
 ok('groups: buyers 2, services 1, questions 1, low 2 (services never in low)', g0.buyers.length === 2 && g0.services.length === 1 && g0.questions.length === 1 && g0.low.length === 2, Object.fromEntries(Object.entries(g0).map(([k, v]) => [k, v.length])));
 const list = kws.formatList('casino', 'buyers', kws.order(kws.markSeen([R(21, 'Need <b>casino</b> SEO', { rep: 1, h: 1 }), R(22, 'Old casino job', { rep: 9, h: 50 })], { 22: { n: 1, replies: 6, at: now } })), { now, tz: 'Asia/Bangkok' });
 ok('every title is a tap-to-open link; HTML in titles is escaped', /<a href="https:\/\/www\.blackhatworld\.com\/seo\/t\.21\/">Need &lt;b&gt;casino&lt;\/b&gt; SEO<\/a>/.test(list), list);
-ok('NEW and (1) +3 since shown, with reply counts and when', /NEW <a/.test(list) && /\(1\) <a/.test(list) && /9 replies \(\+3 since\)/.test(list) && /(today|yesterday) \d\d:\d\d/.test(list) && /[23] days ago/.test(list), list);
+ok('1.36.3: only NEW listed; already-shown ones are a count, not repeated', /NEW <a/.test(list) && !/\(1\) <a/.test(list) && /already shown \(not repeated\)/.test(list) && /(today|yesterday) \d\d:\d\d|[23] days ago/.test(list), list);
 ok('unknown reply count is "?", never 0', /replies \?/.test(kws.formatList('x', 'buyers', [{ ...R(30, 'x'), replyCount: null, seen: 0 }], { now })));
 let sh = kws.remember({}, [R(40, 'a', { rep: 3 })]); sh = kws.remember(sh, [R(40, 'a', { rep: 5 })]);
 ok('each list send adds 1 to the count and stores the reply count', sh['40'].n === 2 && sh['40'].replies === 5);
@@ -146,7 +146,7 @@ globalThis.__searchPages = [{ rows: [R(101, 'Need SEO for new casino site', { re
 sent = []; await bg.__kwRunForTest('casino', cfg);
 ok('second search: summary says what is NEW and what was seen', /Buyers.*<b>2<\/b> - 1 NEW, 1 seen before/.test(sent[sent.length - 1].text), sent[sent.length - 1].text);
 sent = []; await bg.__kwTapForTest({ threadId: 'buyers' }, cfg);
-ok('...list: NEW on top, the old one as (1) with +4 replies since', /🆕 NEW <a[^>]*>Need casino affiliate manager[\s\S]*\(1\) <a[^>]*>Need SEO for new casino site[\s\S]*6 replies \(\+4 since\)/.test(sent[0].text), sent[0].text);
+ok('1.36.3: ...list: the NEW one only, the old one not repeated', /🆕 NEW <a[^>]*>Need casino affiliate manager/.test(sent[0].text) && !/Need SEO for new casino site/.test(sent[0].text) && /1 already shown/.test(sent[0].text), sent[0].text);
 // 1.32.6: no search cap - even after many searches this hour, your search still runs
 bags.local.askReads = Array.from({ length: 30 }, () => Date.now());
 sent = []; globalThis.__searchCalls = 0; await bg.__kwRunForTest('pbn', cfg);
@@ -185,7 +185,7 @@ ok('summary: started-in-24h count, topic count, sellers/hellos/HAF left out', /<
 const kb = JSON.stringify(ns.kb);
 ok('one button per topic with its count', kb.includes('Casino / gambling (2)') && kb.includes('PBN / links (1)') && kb.includes('SEO / AEO (1)') && kb.includes('Ads / PPC (1)') && kb.includes('Crypto (1)') && kb.includes('Other (1)') && kb.includes('All with a topic (6)') && kb.includes('nw:casino'), ns.kb);
 sent = []; await bg.__kwTapForTest({ action: 'nw', threadId: 'casino' }, cfg);
-ok('tap Casino: exactly those threads, links, NEW, replies', (sent[0].text.match(/🆕 NEW <a href=/g) || []).length === 2 && /Starting an online casino/.test(sent[0].text) && /Casino \/ gambling \(2/.test(sent[0].text) && !/backlinks|Hire|bumped/.test(sent[0].text), sent[0].text);
+ok('tap Casino: exactly those threads, links, NEW, replies', (sent[0].text.match(/🆕 NEW <a href=/g) || []).length === 2 && /Starting an online casino/.test(sent[0].text) && /Casino \/ gambling: <b>2 new/.test(sent[0].text) && !/backlinks|Hire|bumped/.test(sent[0].text), sent[0].text);
 // 8 hours later: only up to where you were last time; seen ones as (1)
 globalThis.__newCalls = 0;
 globalThis.__newPages = [
@@ -196,7 +196,7 @@ bags.local.newCursor = Date.now() + 1;   // pretend the last "new" was just now:
 sent = []; nr = await bg.__newRunForTest(cfg);
 ok('next time: stops as soon as it reaches what you already got (1 page)', globalThis.__newCalls === 1, globalThis.__newCalls);
 sent = []; await bg.__kwTapForTest({ action: 'nw', threadId: 'casino' }, cfg);
-ok('...the casino list: NEW first, the old one as (1) with +4 replies since', /🆕 NEW <a[^>]*>Sweepstakes casino legal\?[\s\S]*\(1\) <a[^>]*>Starting an online casino[\s\S]*7 replies \(\+4 since\)/.test(sent[0].text), sent[0].text);
+ok('1.36.3: ...the casino list: the NEW one only, the old one not repeated', /🆕 NEW <a[^>]*>Sweepstakes casino legal\?/.test(sent[0].text) && !/Starting an online casino/.test(sent[0].text) && /1 already shown/.test(sent[0].text), sent[0].text);
 globalThis.__newPages = null;
 
 // 1.31.1: busy forum - activity stays recent on every page: stops at 10 pages, never more
@@ -248,7 +248,7 @@ delete bags.local.sourcesBackoffUntil;
   sent = []; await bg.__kwTapForTest({ action: 'kw', threadId: 'haf' }, cfg);
   ok('tap HAF: the 2 HAF / Want to Buy threads as links', (sent[0].text.match(/<a href=/g) || []).length === 2 && /Need peptide SEO expert/.test(sent[0].text) && !/ranking question/.test(sent[0].text), sent[0].text);
   sent = []; await bg.__kwTapForTest({ action: 'kw', threadId: 'all' }, cfg);
-  ok('tap All after HAF: HAF ones now (1), the other NEW', /\(1\) <a/.test(sent[0].text) && /🆕 NEW <a[^>]*>Peptide niche ranking question/.test(sent[0].text), sent[0].text);
+  ok('1.36.3: tap All after HAF: HAF ones not repeated, the other NEW', !/\(1\) <a/.test(sent[0].text) && /2 already shown/.test(sent[0].text) && /🆕 NEW <a[^>]*>Peptide niche ranking question/.test(sent[0].text), sent[0].text);
   sent = []; await bg.__takeAskForTest('peptide 2027-01-02', cfg);
   ok('a future date: a clear message, no BHW page', /has not come yet/.test(sent[0].text) && globalThis.__searchCalls === 1, sent);
   globalThis.__searchCalls = 0;

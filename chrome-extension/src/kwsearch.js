@@ -174,17 +174,21 @@ export function lineOf(i, { now = Date.now(), tz } = {}) {
   return `${i.hot ? '🔥 ' : ''}${tag} <a href="${esc(i.url)}">${esc(title)}</a>\n      ${when(i.at, now, tz)} · ${rep}${since}${pg}${rate}${grew}${i.forum ? ` · ${esc(i.forum)}` : ''}`;
 }
 export function formatList(kw, key, list, { now = Date.now(), tz, label } = {}) {
-  const head = `${label ? '🆕' : '🔎'} <b>${esc(kw)}</b> - ${label || LABELS[key]} (${list.length}: ${split(list)}), NEW first`;
+  // 1.36.3: threads already shown are not listed again - only a count (owner 24 Dec: "same data comes again and again")
+  const fresh = list.filter((i) => !i.seen);
+  const old = list.length - fresh.length;
+  const head = `${label ? '🆕' : '🔎'} <b>${esc(kw)}</b> - ${label || LABELS[key]}: <b>${fresh.length} new</b>${old ? ` · ${old} already shown (not repeated)` : ''}`;
   if (!list.length) return `${head}\n\nNone in this search.`;
+  if (!fresh.length) return `${head}\n\nNothing new since you last looked.`;
   const rows = [];
-  let len = head.length + 120;
-  for (const i of list.slice(0, KW_LIST_MAX)) {
+  let len = 320;   // a fixed allowance for the head, so fitCount() and the sent list always agree
+  for (const i of fresh.slice(0, KW_LIST_MAX)) {
     const r = lineOf(i, { now, tz });
     if (rows.length && len + r.length + 2 > LIST_CHARS) break;
     rows.push(r); len += r.length + 2;
   }
-  const left = list.length - rows.length;
-  const more = left > 0 ? `\n\n…and ${left} more (older). Tap the button again after you've read these, or search again later.` : '';
+  const left = fresh.length - rows.length;
+  const more = left > 0 ? `\n\n…and ${left} more new (older). Tap the button again for the next ones.` : '';
   return `${head}\n\n${rows.join('\n\n')}${more}`;
 }
 /** How many of a list fit in one message (what is remembered as shown). */
