@@ -3488,11 +3488,12 @@ async function kwRun(keyword, cfg, range = null) {
   const budget = await askPagesLeft();
   if (budget.left < kws.KW_PAGES) { await telegram.say(chat, `🔎 Searches used ${niche.ASK_PAGES_PER_HOUR} BHW pages this hour (the safe limit, ${Math.floor(niche.ASK_PAGES_PER_HOUR / kws.KW_PAGES)} searches). Send "${kw}" again in ${budget.waitMin} min.`); return; }
   const maxPages = range ? kws.KW_RANGE_PAGES : kws.KW_PAGES;
-  await telegram.say(chat, `🔎 Searching BHW for <b>${h(kw)}</b>${range ? `, <b>${h(range.label)}</b>` : ''}: up to ${maxPages} pages${range ? ' (stops when those days run out)' : ''}, slowly (about 30 s a page). Counts first, then you pick.`, { html: true });
+  await telegram.say(chat, `🔎 Searching BHW for <b>${h(kw)}</b>${range ? `, <b>${h(range.label)}</b>` : ''}: up to ${maxPages} pages${range ? ' (stops when those days run out)' : ''} + ${kws.KW_ACTIVE_PAGES} for older threads with new replies, slowly (about 30 s a page). Counts first, then you pick.`, { html: true });
   await jobStart(`Search: ${kw}${range ? ` (${range.label})` : ''}`);
-  const rows = [];
+  const rows = [], rowsB = [];
   let more = false;
   // 1.32.8: a day or dates after the word -> BHW's own Newer than / Older than boxes, then only those days are kept
+  let titlePages = 0;
   let pages = 0, stopped = '', url = range ? `${kws.rangeUrl(kw, range.from, range.to)}&grouped=1` : `${searchUrl(kw, { days: kws.KW_DAYS, titleOnly: true })}&grouped=1`;   // 1.32.2: titles only - every hit is a thread with its reply count (a hit in a reply has none)
   try {
     for (let p = 1; p <= maxPages && url; p++) {
@@ -3505,13 +3506,28 @@ async function kwRun(keyword, cfg, range = null) {
       if (!page.next || !(page.rows || []).length) break;
       url = searchPage(page.url || '', p + 1);
     }
+    // 1.36.5: the title search only finds threads STARTED in those days. Two more pages of BHW's full search (newest
+    // posts first) find the older threads with the word in the title that got new replies (owner 26 Dec, "iptv").
+    titlePages = pages;
+    url = range ? kws.rangeUrl(kw, range.from, range.to, { titleOnly: false }) : searchUrl(kw, { days: kws.KW_DAYS });
+    for (let p = 1; p <= kws.KW_ACTIVE_PAGES && url; p++) {
+      await new Promise((r) => setTimeout(r, gapMs()));
+      await noteAsk(); pages++;
+      const page = await readInTab(url, extractRadarSearch, { lane: 'user' });
+      if (page && page.loggedIn === false) throw new Error('signed out of BHW');
+      rowsB.push(...(page.rows || []));
+      if (!page.next || !(page.rows || []).length) break;
+      url = searchPage(page.url || '', p + 1);
+    }
   } catch (e) {
     stopped = e.message;
     if (/blocked/i.test(e.message)) await wall(e.message);
     await log(`Search ${kw}: ${e.message}`, 'error');
   } finally { await jobEnd(); }
   if (/signed out/.test(stopped)) { await telegram.say(chat, '🔎 This Chrome is signed out of BHW, so search is unavailable. Sign in to BHW on the server and send it again.'); return; }
-  const { items, dupes } = kws.dedupe(range ? kws.inRange(rows, range.from, range.to, zoneOf(cfg)) : rows);
+  const a = kws.dedupe(range ? kws.inRange(rows, range.from, range.to, zoneOf(cfg)) : rows);
+  const b = kws.activeItems(range ? kws.inRange(rowsB, range.from, range.to, zoneOf(cfg)) : rowsB, kw, new Set(a.items.map((i) => i.threadId)));
+  const items = [...a.items, ...b.items], dupes = a.dupes;
   const { [KW_SHOWN]: shown = {} } = await chrome.storage.local.get(KW_SHOWN);
   const { [KW_SNAP]: snap = {} } = await chrome.storage.local.get(KW_SNAP);
   const marked = kws.applyMetrics(kws.markSeen(items, shown), snap);   // 1.31.2: pages, replies a day, growth since last look
@@ -3520,7 +3536,7 @@ async function kwRun(keyword, cfg, range = null) {
   await chrome.storage.local.set({ [KW_LAST]: { kw, at: Date.now(), groups: g } });
   const online = await onlineLine(false).catch(() => '');
   let text = kws.formatSummary(kw, g, { total: items.length, dupes, pages, online, when: range ? range.label : '' });
-  if (more && !stopped) text += `\n\nℹ️ BHW has more results after ${pages} pages${range ? ' - send fewer days to see them all' : ''}.`;
+  if (more && !stopped) text += `\n\nℹ️ BHW has more results after ${titlePages || pages} pages${range ? ' - send fewer days to see them all' : ''}.`;
   if (stopped) text += `\n\n⚠️ Stopped after ${pages} page${pages === 1 ? '' : 's'}: ${/blocked/i.test(stopped) ? 'BHW showed its check - everything pauses and re-checks every 10 min' : h(stopped)}`;
   await telegram.sendCard(chat, text, kws.summaryKeyboard(g));
   await log(`Search "${kw}"${range ? ` ${range.from}..${range.to}` : ''}: ${pages} page(s), ${items.length} thread(s), ${dupes} duplicate(s) removed`);

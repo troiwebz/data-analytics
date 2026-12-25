@@ -1,6 +1,7 @@
 // 1.31.3: one line per version - sent to Telegram after an update lands ("✅ updated 1.31.2 -> 1.31.3").
 // Add the new version's line here with every release.
 export const CHANGES = {
+  '1.36.5': 'Search finds more: besides threads STARTED in your days, it now also reads 2 pages of BHW\'s newest posts and adds older threads with the word in the title that got new replies (🔄 Active again). Example: iptv gave 1 thread, now also the older iptv threads with replies this week.',
   '1.36.4': 'new: button numbers no longer cut off - short names like Casino 1/3 (1 new for you / 3 in all); "next" read time shows the real 15 min.',
   '1.36.3': 'Cleaner lists: a thread you were already shown is not listed again - only a count ("5 already shown"); buttons show how many are new for you. new / topic lists no longer show Hire a Freelancer or Want to Buy threads - those come as their own cards.',
   '1.36.2': 'Pinned shortcuts updated: 📡 ping commands at the top, cool off added. Nothing else changed.',

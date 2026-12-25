@@ -128,11 +128,12 @@ globalThis.__searchPages = [
   { rows: [R(106, 'Need casino content writer', { rep: 1, author: 'amy', h: 40 })], next: true },
   { rows: [R(102, 'Re: Looking for igaming media buyer', { kind: 'post', rep: null })], next: true },
   { rows: [R(104, 'Re: Is casino SEO still working?', { kind: 'post', rep: null })], next: true },
-  { rows: [R(999, 'page 6 must never be read')], next: false }
+  { rows: [R(999, 'page 6 is a post page: no word in the title, never listed', { kind: 'post', rep: null })], next: true },
+  { rows: [], next: false }
 ];
 opened.length = 0; sent = [];
 await bg.__kwRunForTest('casino', cfg);
-ok('one search for the word only, 5 pages max (page 6 never read)', globalThis.__searchCalls === 5 && opened.length === 5 && opened.every((u) => /blackhatworld\.com\/search/.test(u)), { calls: globalThis.__searchCalls, opened });
+ok('one search for the word only: 5 title pages max + 2 pages of newest posts (1.36.5)', globalThis.__searchCalls === 7 && opened.length === 7 && opened.every((u) => /blackhatworld\.com\/search/.test(u)), { calls: globalThis.__searchCalls, opened });
 ok('first page: thread titles only, newest first, last 30 days, threads grouped', /c\[title_only\]=1/.test(opened[0]) && /keywords=casino/.test(opened[0]) && /o=date/.test(opened[0]) && /newer_than/.test(opened[0]) && /grouped=1/.test(opened[0]), opened[0]);
 const sum = sent[sent.length - 1];
 ok('summary: totals, groups with NEW/seen split, duplicates removed, reply buckets', /<b>5<\/b> threads found \(4 duplicates removed\)/.test(sum.text) && /Buyers.*<b>3<\/b> - 3 NEW, 0 seen before/.test(sum.text) && /Replies: 0-5 on 4 · 6-20 on 0 · 20\+ on 1/.test(sum.text), sum.text);
@@ -161,6 +162,33 @@ delete bags.local.sourcesBackoffUntil;
 bags.local.kwLast.at = Date.now() - 4 * H;
 r = await bg.__kwTapForTest({ threadId: 'buyers' }, cfg);
 ok('an old summary button asks for a fresh search', /old/.test(r), r);
+
+
+// ---- 1.36.5: older threads with the word in the title and NEW replies (owner 26 Dec: "iptv" gave 1, BHW showed 3 more) ----
+{ ok('titleHas: every word, any case, word start', kws.titleHas('IPTV ads rejected', 'iptv') && kws.titleHas('I need help for my iptv website', 'iptv') && kws.titleHas('Need Google Ads help', 'google ads') && !kws.titleHas('Powerfull Casino PBN Backlinks', 'iptv') && !kws.titleHas('HAF Reddit Marketer', 'iptv'));
+  const Pst = (id, title, no, o = {}) => ({ ...R(id, title, { kind: 'post', rep: null, ...o }), postNo: no });
+  const act = kws.activeItems([Pst(301, 'How do some IPTV sites keep their homepage on Google after DMCA?', 30), Pst(302, 'Powerfull Casino PBN Backlinks', 108, { forum: 'SEO - Link building' }), Pst(303, 'I need help for my iptv website', 14), Pst(301, 'How do some IPTV sites keep their homepage on Google after DMCA?', 29, { h: 9 }), Pst(304, 'iptv already found by title', 3)], 'iptv', new Set(['304']));
+  ok('active: only title matches, one per thread, not the ones the title search already has', act.items.map((i) => i.threadId).join() === '301,303' && act.items.every((i) => i.revived), act.items.map((i) => i.threadId));
+  ok('active: "Post #30" = 29 replies (never "?")', act.items[0].replyCount === 29 && act.items[1].replyCount === 13, act.items.map((i) => i.replyCount));
+  const m5 = kws.applyMetrics(kws.markSeen(act.items, {}), {}, now);
+  const g5 = kws.groupsOf(m5);
+  ok('active: own group + button, counted in New and All', g5.active.length === 2 && g5.all.length === 2 && g5.fresh.length === 2 && JSON.stringify(kws.summaryKeyboard(g5)).includes('kw:active'));
+  ok('active: summary line', /🔄 Active again \(older threads, new replies in these days\): <b>2<\/b>/.test(kws.formatSummary('iptv', g5, { total: 2, pages: 3 })));
+  const ln = kws.lineOf(m5[0], { now, tz: 'Asia/Bangkok' });
+  ok('active: the line says "last reply ..." and no fake per-day rate', /last reply (today|yesterday) \d\d:\d\d · 29 replies · 2 pages/.test(ln) && !/\/day/.test(ln), ln);
+  ok('range url without title-only for the posts pass', !/title_only/.test(kws.rangeUrl('iptv', '2026-12-20', '2026-12-26', { titleOnly: false })) && /newer_than\]=2026-12-19/.test(kws.rangeUrl('iptv', '2026-12-20', '2026-12-26', { titleOnly: false })));
+  // live: title search gives 1, the posts pass adds the 2 older threads
+  globalThis.__searchCalls = 0; opened.length = 0; sent = [];
+  globalThis.__searchPages = [
+    { rows: [R(310, 'i want to promote my iptv website', { rep: 9 })], next: false },
+    { rows: [Pst(302, 'Powerfull Casino PBN Backlinks', 108, { forum: 'SEO - Link building' }), Pst(301, 'How do some IPTV sites keep their homepage on Google after DMCA?', 30), Pst(305, 'HAF Reddit Marketer', 7, { forum: 'Hire a Freelancer' }), Pst(303, 'I need help for my iptv website', 14), Pst(310, 'i want to promote my iptv website', 10)], next: false }
+  ];
+  await bg.__kwRunForTest('iptv', cfg);
+  const s5 = sent[sent.length - 1];
+  ok('live: 1 title page + 1 posts page; posts page is the full search (no title-only)', globalThis.__searchCalls === 2 && /title_only/.test(opened[0]) && !/title_only/.test(opened[1]) && /keywords=iptv/.test(opened[1]) && /o=date/.test(opened[1]), opened);
+  ok('live: 3 threads (1 started in the days + 2 active again); sellers / HAF replies without the word in the title left out', /<b>3<\/b> threads found/.test(s5.text) && /Active again[^\n]*<b>2<\/b>/.test(s5.text) && JSON.stringify(s5.kb).includes('Active again (2)'), s5.text);
+  sent = []; await bg.__kwTapForTest({ threadId: 'active' }, cfg);
+  ok('live: tap Active again -> the 2 threads, with links', /How do some IPTV sites/.test(sent[0].text) && /I need help for my iptv website/.test(sent[0].text) && !/Casino PBN|Reddit Marketer/.test(sent[0].text) && (sent[0].text.match(/<a href=/g) || []).length === 2, sent[0] && sent[0].text); }
 
 // ---- 1.31 "new": topics ----
 ok('topics: casino first, then PBN, SEO, ads, crypto, other', kws.topicOf('Casino SEO in 2027') === 'casino' && kws.topicOf('Selling PBN links? no - need PBN advice') === 'pbn'
@@ -239,7 +267,7 @@ delete bags.local.sourcesBackoffUntil;
   bags.local.askReads = []; delete bags.local.kwShown; opened.length = 0; sent = [];
   const handled = await bg.__takeAskForTest('peptide yesterday', cfg);
   const url = opened.find((u) => /search/.test(u)) || '';
-  ok('Telegram "peptide yesterday" runs one dated BHW search', handled === true && globalThis.__searchCalls === 1 && url.includes(`c[newer_than]=${kws.addDays(yday, -1)}`) && url.includes(`c[older_than]=${today}`), { handled, opened });
+  ok('Telegram "peptide yesterday" runs one dated BHW title search + one newest-posts page (1.36.5)', handled === true && globalThis.__searchCalls === 2 && url.includes(`c[newer_than]=${kws.addDays(yday, -1)}`) && url.includes(`c[older_than]=${today}`), { handled, opened });
   const sm = sent[sent.length - 1];
   ok('only yesterday\'s threads count (today and 2 days ago dropped)', /<b>3<\/b> threads found/.test(sm.text) && /yesterday/.test(sm.text), sm.text);
   ok('summary shows New / HAF / All counts', /🆕 New \(not shown to you before\): <b>3<\/b>\n💼 HAF \(Hire a Freelancer \+ Want to Buy\): <b>2<\/b>\nAll: <b>3<\/b>/.test(sm.text), sm.text);
@@ -250,15 +278,15 @@ delete bags.local.sourcesBackoffUntil;
   sent = []; await bg.__kwTapForTest({ action: 'kw', threadId: 'all' }, cfg);
   ok('1.36.3: tap All after HAF: HAF ones not repeated, the other NEW', !/\(1\) <a/.test(sent[0].text) && /2 already shown/.test(sent[0].text) && /🆕 NEW <a[^>]*>Peptide niche ranking question/.test(sent[0].text), sent[0].text);
   sent = []; await bg.__takeAskForTest('peptide 2027-01-02', cfg);
-  ok('a future date: a clear message, no BHW page', /has not come yet/.test(sent[0].text) && globalThis.__searchCalls === 1, sent);
+  ok('a future date: a clear message, no BHW page', /has not come yet/.test(sent[0].text) && globalThis.__searchCalls === 2, sent);
   globalThis.__searchCalls = 0;
   globalThis.__searchPages = Array.from({ length: 12 }, (_, i) => ({ rows: [D(1000 + i, `Peptide busy ${i}`, yday)], next: true }));
   sent = []; await bg.__takeAskForTest('peptide yesterday', cfg);
-  ok('a search by day reads up to 10 pages, never more, and says BHW has more', globalThis.__searchCalls === 10 && /<b>10<\/b> threads found/.test(sent[sent.length - 1].text) && /BHW has more results after 10 pages/.test(sent[sent.length - 1].text), { calls: globalThis.__searchCalls, t: sent[sent.length - 1].text.slice(-200) });
+  ok('a search by day reads up to 10 title pages + 2 newest-posts pages, never more, and says BHW has more', globalThis.__searchCalls === 12 && /<b>12<\/b> threads found/.test(sent[sent.length - 1].text) && /BHW has more results after 10 pages/.test(sent[sent.length - 1].text), { calls: globalThis.__searchCalls, t: sent[sent.length - 1].text.slice(-200) });
   globalThis.__searchCalls = 0;
   globalThis.__searchPages = [{ rows: [D(1100, 'Peptide quiet', yday)], next: false }];
   sent = []; await bg.__takeAskForTest('peptide yesterday', cfg);
-  ok('a quiet day stops after 1 page', globalThis.__searchCalls === 1);
+  ok('a quiet day stops after 1 title page + 1 newest-posts page', globalThis.__searchCalls === 2);
 }
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(0);

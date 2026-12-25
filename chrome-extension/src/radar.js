@@ -458,6 +458,7 @@ export function extractRadarSearch() {
       author: ((minor.querySelector('.username') || {}).textContent || '').trim(),
       at: isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : null,
       replyCount: /Replies:\s*[\d,]+/.test(txt) ? parseInt(String(txt.match(/Replies:\s*([\d,]+)/)[1]).replace(/,/g, ''), 10) : null,   // 1.29: unknown is null, never a fake 0
+      postNo: /Post #[\d,]+/.test(txt) ? parseInt(String(txt.match(/Post #([\d,]+)/)[1]).replace(/,/g, ''), 10) : null,   // 1.36.5
       forum: String((txt.match(/Forum:\s*(.+?)\s*$/) || [])[1] || '').trim(),
       snippet: String((c.querySelector('.contentRow-snippet') || {}).textContent || '').replace(/\s+/g, ' ').trim().slice(0, 400) });
   }

@@ -8,6 +8,7 @@ import { SELLER, BUYER } from './hunt.js';
 
 export const KW_PAGES = 5;          // result pages per plain search (BHW shows ~20 per page) - 1.32.10: was 3
 export const KW_RANGE_PAGES = 10;   // 1.32.10: a search by day stops by itself when that window's results end
+export const KW_ACTIVE_PAGES = 2;    // 1.36.5: extra pages of BHW's full search (newest posts) - finds OLDER threads with the word in the title that got new replies
 export const KW_DAYS = 30;          // only threads from the last 30 days
 export const KW_LIST_MAX = 25;      // threads per list message (Telegram's length limit)
 export const KW_LOW_REPLIES = 5;    // "low replies" = 0-5
@@ -45,11 +46,11 @@ export function dedupe(rows) {
     const was = byId.get(id);
     if (was) {
       dupes++;
-      const rc = Math.max(was.replyCount ?? -1, r.replyCount ?? -1);
+      const rc = Math.max(was.replyCount ?? -1, r.replyCount ?? -1, r.postNo ? r.postNo - 1 : -1);
       byId.set(id, { ...was, replyCount: rc < 0 ? null : rc, at: was.kind === 'thread' ? was.at : (r.kind === 'thread' ? r.at : was.at), kind: was.kind === 'thread' || r.kind === 'thread' ? 'thread' : was.kind });
       continue;
     }
-    byId.set(id, { threadId: id, url: r.url, title: String(r.title).replace(/^Re:\s*/i, '').trim(), author: r.author || '', forum: r.forum || '', at: r.at || null, replyCount: r.replyCount ?? null, kind: r.kind || 'thread' });
+    byId.set(id, { threadId: id, url: r.url, title: String(r.title).replace(/^Re:\s*/i, '').trim(), author: r.author || '', forum: r.forum || '', at: r.at || null, replyCount: r.replyCount ?? (r.postNo ? r.postNo - 1 : null), kind: r.kind || 'thread' });   // 1.36.5: a post row says "Post #30" = 29 replies at least
   }
   const byPost = new Map();
   for (const it of byId.values()) {
@@ -60,6 +61,22 @@ export function dedupe(rows) {
     if (new Date(it.at || 0) > new Date(was.at || 0)) byPost.set(key, it);
   }
   return { items: [...byPost.values()], dupes };
+}
+
+/** 1.36.5: every word of the search is in the thread title ("iptv" matches "IPTV ads rejected", "my iptv website"). */
+export function titleHas(title, kw) {
+  const t = ` ${norm(title)} `;
+  const words = norm(kw).split(' ').filter(Boolean);
+  return words.length > 0 && words.every((w) => t.includes(` ${w}`));
+}
+/**
+ * 1.36.5: rows of BHW's full search (posts, newest first) -> the threads with the word in the TITLE that the title
+ * search did not return: threads started before the days asked for that got a new reply inside them.
+ * `at` is the newest reply, not the start. Owner 26 Dec: "iptv" gave 1 thread, BHW's own search showed 3 more.
+ */
+export function activeItems(rows, kw, haveIds = new Set()) {
+  const { items, dupes } = dedupe((rows || []).filter((r) => r && titleHas(r.title, kw) && !haveIds.has(String(r.threadId))));
+  return { items: items.map((i) => ({ ...i, revived: true })), dupes };
 }
 
 /** Mark each item NEW or shown n times before, with replies since then. */
@@ -83,7 +100,7 @@ export function applyMetrics(items, snap = {}, now = Date.now()) {
     const t0 = new Date(it.at || 0).getTime();
     const pages = rc == null ? null : Math.max(1, Math.ceil((rc + 1) / POSTS_PER_PAGE));
     const ageH = t0 > 0 ? Math.max(1, (now - t0) / 3600000) : null;
-    const perDay = rc == null || ageH == null ? null : Math.round((rc * 24) / ageH);
+    const perDay = rc == null || ageH == null || it.revived ? null : Math.round((rc * 24) / ageH);   // a revived thread's date is its newest reply, not its start
     const s0 = snap[it.threadId];
     let grew = null;
     if (s0 && rc != null && s0.r != null && now - s0.at >= 3600000) grew = { d: Math.max(0, rc - s0.r), h: Math.max(1, Math.round((now - s0.at) / 3600000)) };
@@ -110,11 +127,12 @@ export const order = (items) => [...items.filter((i) => !i.seen).sort(newestFirs
 
 /** The groups behind the buttons. */
 export function groupsOf(items) {
-  const g = { fresh: [], haf: [], all: [], hot: [], buyers: [], services: [], questions: [], low: [] };
+  const g = { fresh: [], haf: [], all: [], active: [], hot: [], buyers: [], services: [], questions: [], low: [] };
   for (const it of items) {
     g[kindOf(it)].push(it);
     g.all.push(it);                                          // 1.32.8: New / HAF / All buttons
     if (!it.seen) g.fresh.push(it);
+    if (it.revived) g.active.push(it);
     if (BUYER_BOARD.test(String(it.forum || ''))) g.haf.push(it);
     if (it.hot) g.hot.push(it);
     if (it.replyCount != null && it.replyCount <= KW_LOW_REPLIES && kindOf(it) !== 'services') g.low.push(it);
@@ -123,8 +141,8 @@ export function groupsOf(items) {
   return g;
 }
 
-export const LABELS = { fresh: '🆕 New', haf: '💼 HAF', all: 'All', hot: '🔥 Going hot', buyers: 'Buyers', services: 'Services', questions: 'Questions', low: `Low replies 0-${KW_LOW_REPLIES}` };
-export const DESCR = { fresh: 'not shown to you before', haf: 'Hire a Freelancer + Want to Buy', all: 'every thread found', hot: '10+ replies a day, or growing that fast', buyers: 'want to hire / need', services: 'selling', questions: 'questions / discussions', low: 'buyers + questions with 0-5 replies' };
+export const LABELS = { fresh: '🆕 New', haf: '💼 HAF', all: 'All', active: '🔄 Active again', hot: '🔥 Going hot', buyers: 'Buyers', services: 'Services', questions: 'Questions', low: `Low replies 0-${KW_LOW_REPLIES}` };
+export const DESCR = { fresh: 'not shown to you before', active: 'older threads, new replies in these days', haf: 'Hire a Freelancer + Want to Buy', all: 'every thread found', hot: '10+ replies a day, or growing that fast', buyers: 'want to hire / need', services: 'selling', questions: 'questions / discussions', low: 'buyers + questions with 0-5 replies' };
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const split = (list) => { const n = list.filter((i) => !i.seen).length; return `${n} NEW, ${list.length - n} seen before`; };
@@ -136,7 +154,7 @@ export function formatSummary(kw, g, { total, dupes = 0, pages = 0, online = '',
   lines.push('');
   if (!total) { lines.push(when ? `Nothing found for this word ${esc(when)}.` : 'Nothing found for this word in the last 30 days.'); return lines.join('\n'); }
   lines.push(`<b>${total}</b> threads found${dupes ? ` (${dupes} duplicate${dupes === 1 ? '' : 's'} removed)` : ''}`);
-  if (g.all) lines.push(`🆕 New (not shown to you before): <b>${g.fresh.length}</b>`, `💼 HAF (Hire a Freelancer + Want to Buy): <b>${g.haf.length}</b>`, `All: <b>${g.all.length}</b>`, '');
+  if (g.all) lines.push(`🆕 New (not shown to you before): <b>${g.fresh.length}</b>`, `💼 HAF (Hire a Freelancer + Want to Buy): <b>${g.haf.length}</b>`, `All: <b>${g.all.length}</b>`, ...(g.active && g.active.length ? [`🔄 Active again (older threads, new replies in these days): <b>${g.active.length}</b>`] : []), '');
   for (const k of ['buyers', 'services', 'questions']) if (g[k].length) lines.push(`• ${LABELS[k]} (${DESCR[k]}): <b>${g[k].length}</b> - ${split(g[k])}`);
   const all = [...g.buyers, ...g.services, ...g.questions];
   const known = all.filter((i) => i.replyCount != null);
@@ -171,7 +189,7 @@ export function lineOf(i, { now = Date.now(), tz } = {}) {
   const rate = i.perDay != null && i.replyCount ? ` · ${i.perDay < 1 ? '&lt;1' : i.perDay}/day` : '';
   const grew = i.grew ? ` · +${i.grew.d} in ${i.grew.h} h` : '';
   const title = String(i.title || '').length > 90 ? `${String(i.title).slice(0, 88)}…` : i.title;
-  return `${i.hot ? '🔥 ' : ''}${tag} <a href="${esc(i.url)}">${esc(title)}</a>\n      ${when(i.at, now, tz)} · ${rep}${since}${pg}${rate}${grew}${i.forum ? ` · ${esc(i.forum)}` : ''}`;
+  return `${i.hot ? '🔥 ' : ''}${tag} <a href="${esc(i.url)}">${esc(title)}</a>\n      ${i.revived ? 'last reply ' : ''}${when(i.at, now, tz)} · ${rep}${since}${pg}${rate}${grew}${i.forum ? ` · ${esc(i.forum)}` : ''}`;
 }
 export function formatList(kw, key, list, { now = Date.now(), tz, label } = {}) {
   // 1.36.3: threads already shown are not listed again - only a count (owner 24 Dec: "same data comes again and again")
@@ -207,7 +225,7 @@ export function remember(shown, items, now = Date.now()) {
 /** The buttons under the summary (only groups that have something). */
 export function summaryKeyboard(g) {
   const btn = (k) => ({ text: `${LABELS[k]} (${g[k].length})`, callback_data: `kw:${k}` });
-  const top = ['fresh', 'haf', 'all'].filter((k) => g[k] && g[k].length);
+  const top = ['fresh', 'haf', 'all', 'active'].filter((k) => g[k] && g[k].length);
   const keys = ['hot', 'buyers', 'services', 'questions', 'low'].filter((k) => g[k] && g[k].length);
   const rows = top.length ? [top.map(btn)] : [];
   for (let i = 0; i < keys.length; i += 2) rows.push(keys.slice(i, i + 2).map(btn));
@@ -341,8 +359,8 @@ export function parseWhen(text, { now = Date.now(), tz } = {}) {
 }
 
 /** BHW's search for a window: titles only, newest first, one day of slack each side (BHW's date boxes are its own clock). */
-export function rangeUrl(kw, from, to) {
-  return `https://www.blackhatworld.com/search/search?keywords=${encodeURIComponent(kw)}&c[title_only]=1&c[newer_than]=${addDays(from, -1)}&c[older_than]=${addDays(to, 1)}&o=date`;
+export function rangeUrl(kw, from, to, { titleOnly = true } = {}) {
+  return `https://www.blackhatworld.com/search/search?keywords=${encodeURIComponent(kw)}${titleOnly ? '&c[title_only]=1' : ''}&c[newer_than]=${addDays(from, -1)}&c[older_than]=${addDays(to, 1)}&o=date`;
 }
 /** Keep only rows posted on the days asked for, in your time zone. */
 export const inRange = (rows, from, to, tz) => (rows || []).filter((r) => { const t = new Date(r.at || 0).getTime(); if (!t) return false; const d = dayOf(t, tz); return d >= from && d <= to; });
