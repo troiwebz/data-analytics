@@ -13,7 +13,9 @@ export const OWN_NODES = ['76', '92'];            // Hire a Freelancer, Want to 
 // cloak (cloaker / cloaking) and replica - to see what others do. Watch threads are never a lead, card or PM.
 export const SEO_WORDS = ['need seo', 'looking for seo', 'seo help', 'seo service', 'seo expert', 'seo agency', 'hire seo', 'seo freelancer', 'rank my site'];
 export const WATCH_WORDS = ['cloak', 'replica'];
-export const DEFAULT_WORDS = ['casino', 'peptide', 'gambling', 'igaming', 'betting', 'sportsbook', 'sarms', ...SEO_WORDS, ...WATCH_WORDS];
+// 1.36.6: high-risk payment threads (owner 28 Dec: a payment-processor thread about peptide stores had no niche word in its title)
+export const PAY_WORDS = ['payment process', 'payment gateway', 'payment provider', 'high risk', 'merchant account', 'credit card process', 'card process', 'prohibited'];
+export const DEFAULT_WORDS = ['casino', 'peptide', 'gambling', 'igaming', 'betting', 'sportsbook', 'sarms', ...SEO_WORDS, ...WATCH_WORDS, ...PAY_WORDS];
 export const OLD_DEFAULT_WORDS = ['casino', 'peptide', 'gambling', 'igaming'];
 export const LOG_DAYS = 7;                        // the niche log behind "ping today"
 export const LOG_MAX = 3000;
@@ -22,6 +24,7 @@ const CATS = [
   ['casino', '🎰 Casino', /^(casino|gambl|igaming|betting|sportsbook|slots?|poker|sweepstake)/i],
   ['peptide', '🧪 Peptides', /^(peptide|sarm|research chem|nootropic)/i],
   ['seo', '🔎 SEO buyers', /seo|rank my site/i],
+  ['pay', '💳 Payments (high risk)', /^(payments?( |$)|high[ -]?risk|merchant account|(credit )?card process|prohibited)/i],
   ['watch', '👀 Watch (learning)', /^(cloak|replica)/i]
 ];
 /** "ping casino" / "ping gambling" / "ping seo" / "ping cloaking" -> the category key, or '' for a plain word. */
@@ -30,6 +33,7 @@ export function catKeyOf(word) {
   if (!w) return '';
   if (/^(watch|learning)$/.test(w)) return 'watch';
   if (/^seo( buyers?)?$/.test(w)) return 'seo';
+  if (/^(pay|payments?|processors?|gateways?)$/.test(w)) return 'pay';
   const c = CATS.find(([, , rx]) => rx.test(w));
   return c ? c[0] : '';
 }

@@ -122,6 +122,16 @@ const c = (await chrome.storage.local.get('config')).config;
 ok('defaults: read every 15 min, betting/sportsbook/sarms added', DEFAULT_CONFIG.newDbEveryMin === 15 && ['betting', 'sportsbook', 'sarms'].every((w) => DEFAULT_CONFIG.newDbWords.includes(w)));
 
 
+// ---- 1.36.6: 💳 high-risk payment threads (owner 28 Dec: this exact thread was missed - no niche word in the title)
+{ const T = 'How does running ads for payment processing company that specializes in prohibited products work?';
+  const w = ping.wordHit(T, ping.DEFAULT_WORDS);
+  ok('1.36.6: the missed payment-processing thread now hits, as 💳 Payments', !!w && ping.catOf(w).key === 'pay' && /Payments/.test(ping.catOf(w).label), { w, cat: ping.catOf(w) });
+  ok('1.36.6: gateway / high risk / merchant account / card processor titles -> 💳', ['Looking for Payment Gateway For 2027', 'High-risk merchant account needed', 'Need a credit card processor for CBD', 'Best high risk processor'].every((t) => ping.catOf(ping.wordHit(t, ping.DEFAULT_WORDS)).key === 'pay'));
+  ok('1.36.6: ordinary titles are not 💳', !ping.wordHit('How to get paid on Upwork', ping.PAY_WORDS) && !ping.wordHit('Risky SEO tricks', ping.PAY_WORDS));
+  ok('1.36.6: ping payment / ping pay / ping gateway -> the payments group', ['payment', 'pay', 'gateway', 'payments'].every((x) => ping.catKeyOf(x) === 'pay') && ping.catKeyOf('casino') === 'casino' && ping.catKeyOf('seo') === 'seo');
+  const { DEFAULT_CONFIG: DC } = await import('../src/config.js');
+  ok('1.36.6: settings carry the same words as ping.js', ping.DEFAULT_WORDS.every((x) => DC.newDbWords.includes(x)) && DC.newDbWords.length === ping.DEFAULT_WORDS.length); }
+
 // ---- 1.36.1: SEO buyers + 👀 watch, the "ping" command
 ok('SEO buyer phrase -> 🔎 SEO buyers; plain "seo" talk is not', ping.catOf(ping.wordHit('Need SEO services for my clinic', ping.DEFAULT_WORDS)).key === 'seo' && !ping.wordHit('Is SEO dead in 2027?', ping.DEFAULT_WORDS));
 ok('cloaker / cloaking / replica -> 👀 Watch (learning)', ['Best cloaker for FB', 'Cloaking for Google ads?', 'Replica watches traffic'].every((t) => ping.catOf(ping.wordHit(t, ping.DEFAULT_WORDS)).key === 'watch'));
