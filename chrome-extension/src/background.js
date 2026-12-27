@@ -37,6 +37,7 @@ import * as kwl from './keywords.js';
 import * as ndb from './newdb.js';
 import * as hb from './buyers.js';
 import * as ping from './ping.js';
+import * as boards from './boards.js';
 import { notAJob, pmGateVerdict, boardVerdict } from './intent.js';
 import { updateText, newer as versionNewer } from './changes.js';
 // The inbox is fetched; when Cloudflare answers the fetch with its check page, it is read in a real tab instead.
@@ -2437,6 +2438,51 @@ async function pingCommand(body, cfg) {
 }
 export const __pingCommandForTest = (body, cfg) => { fastRuns = true; return pingCommand(body, cfg); };
 
+// ---- 1.37.0 boards: first page of one board, on request -> the threads you have not replied to (list only)
+const BOARD_SHOWN = 'boardShown';
+async function boardRead(board, cfg) {
+  const chat = cfg.telegramChatId;
+  const until = await radarPaused();
+  if (until) { await telegram.say(chat, `📋 BHW's check is up, so reading waits (next re-check ${new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}). Send it again after that.`); return 'BHW check is up'; }
+  await jobStart(`Board: ${board.name}`);
+  let page = null, stopped = '';
+  try {
+    await noteAsk();
+    page = await readInTab(boards.boardUrl(board), extractRadarListing, { lane: 'user' });
+    if (page && page.loggedIn === false) throw new Error('signed out of BHW');
+  } catch (e) {
+    stopped = e.message;
+    if (/blocked/i.test(e.message)) await wall(e.message);
+    await log(`Board ${board.name}: ${e.message}`, 'error');
+  } finally { await jobEnd(); }
+  if (stopped) {
+    await telegram.say(chat, /signed out/.test(stopped) ? '📋 This Chrome is signed out of BHW, so the board cannot be read. Sign in to BHW on the server and send it again.'
+      : /blocked/i.test(stopped) ? '📋 BHW showed its check - everything pauses and re-checks every 10 min. Send it again after that.' : `📋 Could not read ${board.name}: ${stopped}`);
+    return 'not read';
+  }
+  const { [BOARD_SHOWN]: shown = {} } = await chrome.storage.local.get(BOARD_SHOWN);
+  const p = boards.pick(page.rows || [], { skipTitle: [SELLER_TITLE, WELCOME_TITLE], shown });
+  const out = boards.format(board, p, { tz: zoneOf(cfg) });
+  await telegram.sendCard(chat, out.text, null);
+  await chrome.storage.local.set({ [BOARD_SHOWN]: boards.remember(shown, out.sent) });
+  await log(`Board ${board.name}: ${p.total} thread(s), ${p.replied} replied, ${p.open.length} not replied`);
+  return `${board.name}: ${p.open.length} not replied`;
+}
+async function boardsCommand(body, cfg) {
+  const q = boards.parseBoards(body);
+  if (!q) return false;
+  if (q.board) await boardRead(q.board, cfg);
+  else await telegram.sendCard(cfg.telegramChatId, boards.menuText(q.unknown), boards.menuKeyboard());
+  return true;
+}
+async function boardTap(ev, cfg) {
+  const b = boards.boardById(ev.threadId);
+  if (!b) return 'That board is gone - send "boards" again.';
+  return boardRead(b, cfg);
+}
+export const __boardsCommandForTest = (body, cfg) => { fastRuns = true; return boardsCommand(body, cfg); };
+export const __boardTapForTest = (ev, cfg) => { fastRuns = true; return boardTap(ev, cfg); };
+
 /** Save rows into the database; watch words ping for threads saved for the first time (never on the very first fill). */
 async function dbSave(rows, cfg, { alerts = true } = {}) {
   if (!rows || !rows.length) return { fresh: 0 };
@@ -4586,6 +4632,9 @@ export const GUIDE = [
   '<b>ping today</b> · <b>ping yesterday</b> · <b>ping 6h</b> · <b>ping casino today</b> - saved list, no BHW page',
   '🔔 Auto ping every 15 min · ✗ on a ping hides that thread',
   '',
+  '📋 <b>Boards</b> - first page of a board, only threads you have not replied to, with posts in each',
+  '<b>boards</b> - pick a board · <b>boards google</b> · <b>boards facebook</b> · <b>boards cloaking</b>',
+  '',
   '🆕 <b>New threads</b> (saved every 15 min, kept 7 days)',
   '<b>new</b> · <b>new 1 hour</b> · <b>new 12 hours</b> · <b>new today</b> · <b>new yesterday</b> · <b>new 3d</b>',
   '<b>new casino</b> · <b>new peptide today</b> - one topic',
@@ -5681,6 +5730,11 @@ export async function pollTaps() {
       done++;
       continue;
     }
+    if (ev.kind === 'tap' && ev.action === 'bd') {   // 1.37.0 boards
+      await telegram.ackTap(ev.id, await boardTap(ev, cfg).catch((e) => `Could not do that: ${e.message}`));
+      done++;
+      continue;
+    }
     if (ev.kind === 'tap' && ev.action === 'db') {   // 1.33.0 new-threads database buttons
       await telegram.ackTap(ev.id, await dbTap(ev, cfg).catch((e) => `Could not do that: ${e.message}`));
       done++;
@@ -5696,6 +5750,7 @@ export async function pollTaps() {
       done++;
       continue;
     }
+    if (ev.kind === 'reply' && await boardsCommand(ev.body, cfg).catch(async (e) => { await telegram.say(cfg.telegramChatId, `📋 Boards did not work: ${e.message}`).catch(() => {}); return true; })) { done++; continue; }   // 1.37.0
     if (ev.kind === 'reply' && await pingCommand(ev.body, cfg).catch(async (e) => { await telegram.say(cfg.telegramChatId, `📡 Ping did not work: ${e.message}`).catch(() => {}); return true; })) { done++; continue; }   // 1.36.1
     if (ev.kind === 'reply' && await radarCommand(ev.body, cfg).catch(() => false)) { done++; continue; }
     if (ev.kind === 'reply' && await pulseCommand(ev.body, cfg).catch(() => false)) { done++; continue; }

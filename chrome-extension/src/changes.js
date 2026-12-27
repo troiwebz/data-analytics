@@ -1,6 +1,7 @@
 // 1.31.3: one line per version - sent to Telegram after an update lands ("✅ updated 1.31.2 -> 1.31.3").
 // Add the new version's line here with every release.
 export const CHANGES = {
+  '1.37.0': '📋 boards: send boards and pick Google Ads, Facebook Ads, Cloaking (or boards google). I read that board\'s first page (1 BHW page) and list only the threads you have NOT replied to, with the posts and views in each. List only - nothing is typed or sent on BHW.',
   '1.36.6': '💳 New ping group: high-risk payment threads (payment processor / gateway, high risk, merchant account, prohibited) - new and bumped, list only. ping payment shows just these.',
   '1.36.5': 'Search finds more: besides threads STARTED in your days, it now also reads 2 pages of BHW\'s newest posts and adds older threads with the word in the title that got new replies (🔄 Active again). Example: iptv gave 1 thread, now also the older iptv threads with replies this week.',
   '1.36.4': 'new: button numbers no longer cut off - short names like Casino 1/3 (1 new for you / 3 in all); "next" read time shows the real 15 min.',
